@@ -1,0 +1,8 @@
+.env
+client/.env
+client/apps.json
+client/*.log
+data/
+.venv/
+client/.venv/
+__pycache__/

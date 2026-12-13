@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="no">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0618" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="JARVIS" />
+  <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+  <link rel="icon" href="/icons/icon-192.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/style.css" />
+  <title>JARVIS</title>
+</head>
+<body data-mode="idle">
+  <canvas id="aura" aria-hidden="true"></canvas>
+
+  <!-- SVG icon sprite -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.5c.5 5.6 4.9 10 10.5 10.5-5.6.5-10 4.9-10.5 10.5C11.5 16.9 7.1 12.5 1.5 12 7.1 11.5 11.5 7.1 12 1.5Z"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm7 9a7 7 0 0 1-14 0m7 7v3"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 12 20 4l-6 16-3-7-7-1Z"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g></symbol>
+      <symbol id="i-cal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></g></symbol>
+      <symbol id="i-bulb" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M9 18h6m-5 3h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z"/></symbol>
+      <symbol id="i-focus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></g></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></g></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.5v13l11-6.5-11-6.5Z"/></symbol>
+      <symbol id="i-cube" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 2.8 20 7.3v9.4L12 21.2 4 16.7V7.3Z"/><path d="M4 7.3 12 12l8-4.7M12 12v9.2"/></g></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></symbol>
+      <!-- weather -->
+      <symbol id="w-clear" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="16" cy="16" r="6"/><path d="M16 3v3m0 20v3M3 16h3m20 0h3M6.8 6.8l2.1 2.1m14.2 14.2 2.1 2.1M6.8 25.2l2.1-2.1M23.1 8.9l2.1-2.1"/></g></symbol>
+      <symbol id="w-partly" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v2M5 12h2M7.1 7.1l1.4 1.4M16.9 7.1l-1.4 1.4"/><path d="M8.6 14.5A4.5 4.5 0 0 1 16.5 11"/><path d="M10 27h13a5 5 0 0 0 .6-10 6.5 6.5 0 0 0-12.4 1.6A4.3 4.3 0 0 0 10 27Z"/></g></symbol>
+      <symbol id="w-cloudy" viewBox="0 0 32 32"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M9 25h15a5.5 5.5 0 0 0 .7-11 7.5 7.5 0 0 0-14.3 1.8A4.6 4.6 0 0 0 9 25Z"/></symbol>
+      <symbol id="w-rain" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 20h15a5.5 5.5 0 0 0 .7-11 7.5 7.5 0 0 0-14.3 1.8A4.6 4.6 0 0 0 9 20Z"/><path d="M11 24l-1 3m6-3-1 3m6-3-1 3"/></g></symbol>
+      <symbol id="w-snow" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 19h15a5.5 5.5 0 0 0 .7-11 7.5 7.5 0 0 0-14.3 1.8A4.6 4.6 0 0 0 9 19Z"/><circle cx="11" cy="24" r=".6" fill="currentColor"/><circle cx="16" cy="26" r=".6" fill="currentColor"/><circle cx="21" cy="24" r=".6" fill="currentColor"/></g></symbol>
+      <symbol id="w-fog" viewBox="0 0 32 32"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M5 12h22M8 17h18M5 22h20"/></symbol>
+      <symbol id="w-thunder" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M9 19h15a5.5 5.5 0 0 0 .7-11 7.5 7.5 0 0 0-14.3 1.8A4.6 4.6 0 0 0 9 19Z"/><path d="m17 20-3 5h4l-2 4"/></g></symbol>
+    </defs>
+  </svg>
+
+  <header id="top">
+    <div class="brand"><svg class="spark"><use href="#i-spark"/></svg>JARVIS</div>
+    <div class="top-right">
+      <span id="link" class="dot" title="Frakoblet"></span>
+      <button id="open-settings" class="icon-btn" aria-label="Innstillinger"><svg><use href="#i-gear"/></svg></button>
+    </div>
+  </header>
+
+  <div id="layout">
+    <main id="stage">
+      <h1 id="greeting">God morgen</h1>
+      <div id="orb-anchor" aria-hidden="true"></div>
+      <p id="mode-label" aria-live="polite"></p>
+      <section id="chat" aria-live="polite"></section>
+    </main>
+
+    <aside id="widgets">
+      <div class="row2">
+        <article class="glass card" id="w-weather">
+          <svg class="wx"><use href="#w-cloudy"/></svg>
+          <div class="divider"></div>
+          <div><div class="big" id="wx-temp">–°C</div><div class="sub" id="wx-place">Vennesla</div></div>
+        </article>
+        <article class="glass card" id="w-clock">
+          <svg class="ic"><use href="#i-clock"/></svg>
+          <div class="big" id="clock">--:--</div>
+        </article>
+      </div>
+
+      <article class="glass card col" id="w-cal">
+        <div class="card-head"><svg class="ic"><use href="#i-cal"/></svg><span>I dag</span></div>
+        <ul id="cal-list"><li class="muted">Laster …</li></ul>
+      </article>
+
+      <article class="glass card col" id="w-sys">
+        <div class="card-head"><span id="sys-name">PC</span><span class="muted end" id="sys-state">frakoblet</span></div>
+        <div class="metrics">
+          <div class="metric"><label>CPU</label><b id="cpu">–</b><svg class="spark-line" viewBox="0 0 100 30" preserveAspectRatio="none"><path id="cpu-line"/></svg></div>
+          <div class="metric"><label>RAM</label><b id="ram">–</b><svg class="spark-line" viewBox="0 0 100 30" preserveAspectRatio="none"><path id="ram-line"/></svg></div>
+        </div>
+      </article>
+
+      <div class="row2">
+        <label class="glass card toggle" id="t-lys">
+          <svg class="ic"><use href="#i-bulb"/></svg><span>Lys</span>
+          <input type="checkbox" data-toggle="lys" disabled /><i class="switch"></i>
+        </label>
+        <label class="glass card toggle" id="t-fokus">
+          <svg class="ic"><use href="#i-focus"/></svg><span>Fokus</span>
+          <input type="checkbox" data-toggle="fokus" disabled /><i class="switch"></i>
+        </label>
+      </div>
+
+      <article class="glass card col" id="w-game" data-state="idle">
+        <div class="card-head"><svg class="ic"><use href="#i-cube"/></svg><span>Spillagent</span><span class="muted small end" id="game-state">ledig</span></div>
+        <p id="game-summary" class="game-summary">Laster …</p>
+        <ul id="game-changed"></ul>
+        <details id="game-review" hidden><summary>Code review</summary><pre id="game-review-text"></pre></details>
+        <form id="game-form" autocomplete="off">
+          <textarea id="game-text" rows="2" maxlength="8000" placeholder="F.eks. «Legg til en kube som hopper med mellomrom»" aria-label="Oppgave til spillagenten"></textarea>
+          <div class="game-actions">
+            <button class="pill" type="submit" id="game-start">Start</button>
+            <button class="pill danger" type="button" id="game-cancel" hidden>Avbryt</button>
+            <button class="pill" type="button" id="game-zip">Last ned</button>
+            <span class="muted small end" id="game-files"></span>
+          </div>
+        </form>
+      </article>
+
+      <article class="glass card col" id="w-report" hidden>
+        <div class="card-head"><svg class="ic"><use href="#i-spark"/></svg><span>Morgenrapport</span>
+          <button id="report-play" class="pill end"><svg><use href="#i-play"/></svg>Spill</button></div>
+        <p id="report-text"></p>
+      </article>
+    </aside>
+  </div>
+
+  <form id="bar" autocomplete="off">
+    <input id="text" enterkeyhint="send" placeholder="Spør Jarvis" aria-label="Spør Jarvis" />
+    <button id="send" type="submit" aria-label="Send"><svg><use href="#i-send"/></svg></button>
+    <button id="mic" type="button" aria-label="Snakk med Jarvis"><svg><use href="#i-mic"/></svg></button>
+  </form>
+
+  <!-- settings drawer: logs, metrics, voice, push -->
+  <div id="drawer" hidden>
+    <div class="glass sheet">
+      <div class="card-head"><span>Innstillinger</span><button id="close-settings" class="icon-btn end" aria-label="Lukk"><svg><use href="#i-x"/></svg></button></div>
+      <div class="setting"><span>Stemme (nettleser, gratis)</span><label class="toggle inline"><input type="checkbox" id="voice" /><i class="switch"></i></label></div>
+      <div class="setting"><span>Stemmevalg</span><select id="voice-pick" class="select" aria-label="Stemme"></select></div>
+      <div class="setting"><span>Tempo</span>
+        <select id="voice-rate" class="select short" aria-label="Taletempo">
+          <option value="0.85">Rolig</option><option value="1">Normal</option><option value="1.15">Rask</option>
+        </select>
+        <button id="voice-test" class="pill" type="button">Test</button></div>
+      <div class="setting"><span>Talegjenkjenning</span>
+        <select id="stt-pick" class="select" aria-label="Talegjenkjenning">
+          <option value="auto">Automatisk</option><option value="browser">Nettleser (gratis)</option><option value="whisper">Whisper (OpenAI)</option>
+        </select></div>
+      <div class="setting"><span>Push-varsler</span><button id="push" class="pill">Aktiver</button></div>
+      <div class="setting"><span>Token-hastighet</span><b id="tps">0 tok/s</b></div>
+      <div class="setting"><span>Tokens totalt</span><b id="tok">0</b></div>
+      <div class="setting"><span>Tilkoblet</span><b id="features" class="muted small"></b></div>
+      <div class="log-head">Systemlogg</div>
+      <div id="log"></div>
+      <button id="logout" class="pill danger">Logg ut</button>
+    </div>
+  </div>
+
+  <dialog id="login">
+    <form method="dialog" id="login-form" class="glass">
+      <div class="brand big"><svg class="spark"><use href="#i-spark"/></svg>JARVIS</div>
+      <p>Lim inn tilgangsnøkkelen din.</p>
+      <input id="token" type="password" autocomplete="current-password" placeholder="JARVIS_APP_TOKEN" required />
+      <button type="submit" class="pill wide">Koble til</button>
+      <p id="login-err" class="err"></p>
+    </form>
+  </dialog>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

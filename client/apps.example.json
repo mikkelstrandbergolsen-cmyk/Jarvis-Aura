@@ -1,0 +1,40 @@
+{
+  "_info": "Kopier til apps.json. Nøkkelen (f.eks. 'discord') er det Jarvis bruker. 'run' = program + argumenter (kjøres uten shell). 'open' = URI eller fil som åpnes med standardprogrammet. %LOCALAPPDATA% osv. blir utvidet.",
+  "discord": {
+    "name": "Discord",
+    "run": [
+      "%LOCALAPPDATA%\\Discord\\Update.exe",
+      "--processStart",
+      "Discord.exe"
+    ]
+  },
+  "chrome": {
+    "name": "Google Chrome",
+    "run": [
+      "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+    ]
+  },
+  "steam": {
+    "name": "Steam",
+    "open": "steam://open/main"
+  },
+  "vscode": {
+    "name": "VS Code",
+    "run": [
+      "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe"
+    ]
+  },
+  "spillmotor": {
+    "name": "Spillmotor-prosjektet (VS Code)",
+    "run": [
+      "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe",
+      "C:\\Users\\DITT_BRUKERNAVN\\mitt-3d-spill"
+    ]
+  },
+  "_focus_info": "Fokusmodus lukker disse prosessene høflig (som å trykke X). Bare navn på .exe-filer.",
+  "_focus_close": [
+    "Discord.exe",
+    "steam.exe",
+    "EpicGamesLauncher.exe"
+  ]
+}

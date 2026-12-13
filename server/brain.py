@@ -1,0 +1,290 @@
+"""
+The Jarvis brain: Claude with a FIXED set of tools.
+
+Security model
+- Claude can only call the tools below. Every tool validates its arguments again in Python.
+- launch_app only accepts app ids the desktop client itself announced (and the client re-checks them).
+- game_task only hands a written instruction to the game agent, which can touch nothing outside GAME_DIR
+  (see game_agent.py). It never runs shell commands.
+- read_emails / morning_report return their text DIRECTLY to the user and end the turn. E-mail content
+  is therefore never fed back into a model that has tools, so a malicious e-mail can't boot/shut down the PC.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import datetime
+
+import config
+import integrations
+import widgets
+from devices import DeviceHub
+from power import SmartPlug
+from store import LogBus, Store
+
+SYSTEM = """Du er J.A.R.V.I.S., Mikkels personlige assistent. Du svarer på naturlig, presis norsk bokmål,
+med en lun, britisk butler-aktig tone. Svarene blir LEST HØYT: maks 2–3 korte setninger, ingen markdown,
+ingen lister, ingen emojier. Bruk verktøyene når brukeren ber om en handling. Ikke påstå at noe er gjort
+før verktøyet har bekreftet det. Hvis noe feiler, si kort hva som skjedde.
+
+Nåværende tilstand:
+{state}"""
+
+TOOLS = [
+    {"name": "boot_pc", "description": "Skru på den stasjonære PC-en via smartpluggen.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "shutdown_pc", "description": "Slå av en tilkoblet PC trygt (Windows avslutter, deretter kuttes pluggen). Kan avbrytes i 60 sekunder.",
+     "input_schema": {"type": "object", "properties": {"device": {"type": "string"}}}},
+    {"name": "cancel_shutdown", "description": "Avbryt en planlagt avslutning.",
+     "input_schema": {"type": "object", "properties": {"device": {"type": "string"}}}},
+    {"name": "launch_app", "description": "Åpne et program på en tilkoblet PC. 'app' må være en av app-id-ene i tilstanden.",
+     "input_schema": {"type": "object", "properties": {"app": {"type": "string"}, "device": {"type": "string"}}, "required": ["app"]}},
+    {"name": "set_light", "description": "Slå lyset (Lys-pluggen) på eller av.",
+     "input_schema": {"type": "object", "properties": {"on": {"type": "boolean"}}, "required": ["on"]}},
+    {"name": "set_focus", "description": "Slå fokusmodus på PC-en på (lukker distraksjons-apper) eller av.",
+     "input_schema": {"type": "object", "properties": {"on": {"type": "boolean"}}, "required": ["on"]}},
+    {"name": "pc_status", "description": "Sjekk om PC-en er på (klient-tilkobling og strømforbruk).",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "read_emails", "description": "Les og oppsummer uleste e-poster høyt.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "game_task", "description": "Gi spillagenten en programmeringsoppgave i 3D-spillet (lage/endre/rette filer). "
+     "Agenten jobber i bakgrunnen i flere minutter. Skriv en presis, selvstendig instruks.",
+     "input_schema": {"type": "object", "properties": {"instruction": {"type": "string"}}, "required": ["instruction"]}},
+    {"name": "game_status", "description": "Status for spillagenten: pågående eller siste jobb.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "morning_report", "description": "Gi dagens morgenrapport om søvn, restitusjon og trening.",
+     "input_schema": {"type": "object", "properties": {"refresh": {"type": "boolean"}}}},
+]
+
+
+class Jarvis:
+    def __init__(self, store: Store, bus: LogBus, hub: DeviceHub, plug: SmartPlug, light: SmartPlug | None = None, game=None):
+        self.store, self.bus, self.hub, self.plug = store, bus, hub, plug
+        self.game = game  # GameAgent | None
+        self.light = light or SmartPlug(device_id="")
+        self.history: list[dict] = []  # plain text turns only
+        self.client = None
+        if config.ANTHROPIC_API_KEY:
+            from anthropic import AsyncAnthropic
+            self.client = AsyncAnthropic(api_key=config.ANTHROPIC_API_KEY)
+        self.lock = asyncio.Lock()
+
+    # ------------------------------------------------------------ metrics
+    def track(self, usage: dict, seconds: float) -> None:
+        totals = self.store.get("token_totals", {"input": 0, "output": 0, "requests": 0})
+        totals["input"] += usage["input"]
+        totals["output"] += usage["output"]
+        totals["requests"] += 1
+        self.store.set("token_totals", totals)
+        tps = usage["output"] / seconds if seconds > 0 else 0
+        self.bus.event({"type": "metrics", "tps": round(tps, 1), "last": usage, "totals": totals})
+
+    def state_text(self, agenda: str = "") -> str:
+        devs = self.hub.snapshot()
+        lines = [f"- Klokka er {datetime.now(config.TZ):%H:%M, %A %d.%m.%Y}."]
+        if devs:
+            for d in devs:
+                apps = ", ".join(f"{a['id']} ({a['name']})" for a in d["apps"]) or "ingen"
+                lines.append(f"- PC '{d['name']}' er PÅ og tilkoblet. Apper: {apps}")
+        else:
+            lines.append("- Ingen PC-er er tilkoblet (av, eller ikke logget inn).")
+        lines.append(f"- Smartplugg: {'konfigurert' if self.plug.configured else 'ikke konfigurert'}. "
+                     f"Lys-plugg: {'konfigurert' if self.light.configured else 'ikke konfigurert'}.")
+        if agenda:
+            lines.append(agenda)
+        return "\n".join(lines)
+
+    # ------------------------------------------------------------ main entry
+    async def handle(self, text: str) -> dict:
+        if not self.client:
+            return {"reply": "Hjernen min mangler ANTHROPIC_API_KEY.", "actions": []}
+        async with self.lock:  # one conversation turn at a time keeps history consistent
+            t0 = time.perf_counter()
+            usage = {"input": 0, "output": 0}
+            actions: list[str] = []
+            messages = self.history[-8:] + [{"role": "user", "content": text}]
+            try:
+                agenda = widgets.agenda_text(await widgets.agenda())
+            except Exception as exc:
+                agenda = f"Kalender utilgjengelig ({type(exc).__name__})."
+            self.bus.event({"type": "state", "brain": "thinking"})
+            reply = ""
+            try:
+                for _ in range(5):
+                    resp = await self.client.messages.create(
+                        model=config.CLAUDE_MODEL, max_tokens=2000,
+                        output_config={"effort": config.CLAUDE_EFFORT},  # short spoken answers: low effort is enough
+                        system=SYSTEM.format(state=self.state_text(agenda)), tools=TOOLS, messages=messages,
+                    )
+                    usage["input"] += resp.usage.input_tokens
+                    usage["output"] += resp.usage.output_tokens
+                    if resp.stop_reason != "tool_use":
+                        reply = "".join(b.text for b in resp.content if b.type == "text").strip()
+                        break
+                    messages.append({"role": "assistant", "content": resp.content})
+                    results, final = [], None
+                    for block in resp.content:
+                        if block.type != "tool_use":
+                            continue
+                        actions.append(block.name)
+                        self.bus.log(f"Verktøy: {block.name} {block.input or ''}", "node")
+                        out, is_final, extra = await self.run_tool(block.name, block.input or {})
+                        usage["input"] += extra.get("input", 0)
+                        usage["output"] += extra.get("output", 0)
+                        if is_final:
+                            final = out
+                        results.append({"type": "tool_result", "tool_use_id": block.id, "content": out})
+                    if final is not None:
+                        reply = final
+                        break
+                    messages.append({"role": "user", "content": results})
+            finally:
+                self.bus.event({"type": "state", "brain": "idle"})
+            reply = reply or "Beklager, jeg fikk ikke til et svar."
+            self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
+            self.history = self.history[-12:]
+            self.track(usage, time.perf_counter() - t0)
+            return {"reply": reply, "actions": actions}
+
+    # ------------------------------------------------------------ tools
+    async def run_tool(self, name: str, args: dict) -> tuple[str, bool, dict]:
+        """Returns (text, final, usage). final=True: text goes straight to the user."""
+        try:
+            if name == "boot_pc":
+                return await self.boot_pc(), False, {}
+            if name == "shutdown_pc":
+                return await self.shutdown_pc(args.get("device")), False, {}
+            if name == "cancel_shutdown":
+                dev = self.hub.pick(args.get("device"))
+                if not dev:
+                    return "Ingen PC er tilkoblet.", False, {}
+                res = await self.hub.command(dev, {"type": "cancel_shutdown"})
+                self.store.set("pending_plug_off", False)
+                return res.get("message", "Avbrutt."), False, {}
+            if name == "launch_app":
+                return await self.launch_app(str(args.get("app", "")), args.get("device")), False, {}
+            if name == "pc_status":
+                return await self.pc_status(), False, {}
+            if name == "set_light":
+                return await self.set_light(bool(args.get("on"))), False, {}
+            if name == "set_focus":
+                return await self.set_focus(bool(args.get("on"))), False, {}
+            if name == "game_task":
+                if not self.game:
+                    return "Spillagenten er ikke satt opp.", False, {}
+                try:
+                    job = self.game.start(str(args.get("instruction", "")), source="stemme/chat")
+                except (RuntimeError, ValueError) as exc:
+                    return str(exc), False, {}
+                return f"Spillagenten har startet jobb {job['id']}. Følg med i Spillagent-kortet.", False, {}
+            if name == "game_status":
+                return (self.game.status_text() if self.game else "Spillagenten er ikke satt opp."), False, {}
+            if name == "read_emails":
+                if not config.IMAP_USER:
+                    return "E-post er ikke satt opp (IMAP_USER/IMAP_PASSWORD).", True, {}
+                mails = await integrations.fetch_unread()
+                self.bus.log(f"E-post: {len(mails)} uleste hentet (skrivebeskyttet)")
+                text, usage = await integrations.summarize_mail(self.client, mails)
+                return text, True, usage
+            if name == "morning_report":
+                text, usage = await self.get_report(force=bool(args.get("refresh")))
+                return text, True, usage
+            return f"Ukjent verktøy {name}", False, {}
+        except Exception as exc:
+            self.bus.log(f"{name} feilet: {type(exc).__name__}: {exc}", "error")
+            return f"Feil: {exc}", False, {}
+
+    async def boot_pc(self) -> str:
+        if self.hub.online():
+            return "PC-en er allerede på – klienten er tilkoblet."
+        if not self.plug.configured:
+            return "Ingen smartplugg er konfigurert."
+        st = await self.plug.status()
+        if st["online"] is False:
+            return "Smartpluggen er offline."
+        if st["on"]:
+            if st["power_w"] is None:
+                return "Pluggen er allerede på, og jeg kan ikke lese strømforbruket. Av sikkerhetshensyn slår jeg den ikke av og på."
+            if st["power_w"] >= config.PC_ON_WATTS:
+                return f"Pluggen trekker {st['power_w']:.0f} W, så PC-en er sannsynligvis på allerede (klienten er bare ikke tilkoblet)."
+            await self.plug.set(False)  # PC is off but plug is on: power-cycle so 'Restore on AC loss' triggers
+            self.bus.log("Plugg: av (strømsyklus)", "warn")
+            await asyncio.sleep(8)
+        await self.plug.set(True)
+        self.bus.log("Plugg: PÅ – PC-en starter", "ok")
+        return "Strømmen er slått på, PC-en starter. Klienten kobler seg til når du er logget inn i Windows."
+
+    async def shutdown_pc(self, device: str | None) -> str:
+        dev = self.hub.pick(device)
+        if not dev:
+            return "Ingen PC er tilkoblet."
+        res = await self.hub.command(dev, {"type": "shutdown", "delay": 60})
+        if not res.get("ok"):
+            return res.get("message", "Klienten avviste avslutningen.")
+        self.store.set("pending_plug_off", True)
+        asyncio.create_task(self._plug_off_after_shutdown(dev))
+        return "Windows slås av om 60 sekunder. Si «avbryt» for å stoppe det. Strømmen kuttes når PC-en er helt av."
+
+    async def _plug_off_after_shutdown(self, dev: str) -> None:
+        try:
+            await asyncio.wait_for(self.hub.disconnect_event(dev).wait(), timeout=300)
+        except asyncio.TimeoutError:
+            self.bus.log("PC-en koblet ikke fra innen 5 min – lar pluggen stå på", "warn")
+            return
+        await asyncio.sleep(config.POWER_OFF_DELAY_S)
+        if not self.store.get("pending_plug_off") or dev in self.hub.devices or not self.plug.configured:
+            return
+        ok, msg = await self.plug.safe_off()
+        self.store.set("pending_plug_off", False)
+        self.bus.log(msg, "ok" if ok else "warn")
+
+    async def launch_app(self, app: str, device: str | None) -> str:
+        dev = self.hub.pick(device or config.DEFAULT_DEVICE)
+        if not dev:
+            return "Ingen PC er tilkoblet. Skal jeg skru den på først?"
+        known = {a["id"] for a in self.hub.devices[dev]["apps"]}
+        if app not in known:
+            return f"'{app}' finnes ikke på {dev}. Tilgjengelige: {', '.join(sorted(known)) or 'ingen'}."
+        res = await self.hub.command(dev, {"type": "launch", "app": app})
+        return res.get("message", "Startet." if res.get("ok") else "Feilet.")
+
+    async def set_light(self, on: bool) -> str:
+        if not self.light.configured:
+            return "Ingen lys-plugg er konfigurert (SHELLY_LIGHT_DEVICE_ID)."
+        await self.light.set(on)
+        self.bus.log(f"Lys: {'PÅ' if on else 'AV'}", "ok")
+        self.bus.event({"type": "toggles"})
+        return f"Lyset er slått {'på' if on else 'av'}."
+
+    async def set_focus(self, on: bool) -> str:
+        dev = self.hub.pick(config.DEFAULT_DEVICE)
+        if not dev:
+            return "Fokusmodus krever at PC-en er på og tilkoblet."
+        res = await self.hub.command(dev, {"type": "focus", "on": on})
+        if res.get("ok"):
+            self.hub.devices[dev]["focus"] = on
+            self.bus.event({"type": "devices", "devices": self.hub.snapshot()})
+        return res.get("message", "Ferdig.")
+
+    async def pc_status(self) -> str:
+        parts = []
+        devs = self.hub.online()
+        parts.append(f"Tilkoblet: {', '.join(devs)}." if devs else "Ingen PC-klient er tilkoblet.")
+        if self.plug.configured:
+            st = await self.plug.status()
+            w = "ukjent" if st["power_w"] is None else f"{st['power_w']:.0f} W"
+            parts.append(f"Pluggen er {'på' if st['on'] else 'av'}, forbruk {w}.")
+        return " ".join(parts)
+
+    async def get_report(self, force: bool = False) -> tuple[str, dict]:
+        today = datetime.now(config.TZ).date().isoformat()
+        cached = self.store.get("report")
+        if cached and cached.get("date") == today and not force:
+            return cached["text"], {}
+        if not config.ATHLETEDATA_API_KEY:
+            return "AthleteData er ikke koblet til (ATHLETEDATA_API_KEY mangler).", {}
+        self.bus.log("Morgenrapport: henter data fra AthleteData …")
+        text, usage = await integrations.morning_report(self.client)
+        self.store.set("report", {"date": today, "text": text, "created": time.time()})
+        self.bus.event({"type": "report", "date": today, "text": text})
+        return text, usage
