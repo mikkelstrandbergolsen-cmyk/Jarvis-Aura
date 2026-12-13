@@ -59,10 +59,30 @@ VAPID_PUBLIC_KEY = env("VAPID_PUBLIC_KEY")
 VAPID_PRIVATE_KEY = env("VAPID_PRIVATE_KEY")
 VAPID_SUBJECT = env("VAPID_SUBJECT", "mailto:admin@example.com")
 
-# --- e-mail (IMAP, read-only) --------------------------------------------------------
-IMAP_HOST = env("IMAP_HOST", "imap.gmail.com")
-IMAP_USER = env("IMAP_USER")
-IMAP_PASSWORD = env("IMAP_PASSWORD")  # Gmail: an App Password, never your normal password
+# --- e-mail -------------------------------------------------------------------------
+# Sending uses SMTP. READING needs IMAP (SMTP can only send), so IMAP falls back to the same account:
+# IMAP_USER/IMAP_PASSWORD default to EMAIL_ADDRESS/EMAIL_PASSWORD, and IMAP_HOST is derived from SMTP_SERVER
+# (smtp.gmail.com -> imap.gmail.com, smtp.mail.me.com -> imap.mail.me.com). Set IMAP_HOST if yours differs.
+SMTP_SERVER = env("SMTP_SERVER")
+SMTP_PORT = int(env("SMTP_PORT", "587") or 587)   # 587 = STARTTLS, 465 = SSL
+EMAIL_ADDRESS = env("EMAIL_ADDRESS")
+EMAIL_PASSWORD = env("EMAIL_PASSWORD")             # an APP PASSWORD (Gmail / iCloud), never your normal password
+EMAIL_FROM_NAME = env("EMAIL_FROM_NAME")
+_imap_default = ("imap." + SMTP_SERVER.split(".", 1)[1]) if SMTP_SERVER.startswith("smtp.") else "imap.gmail.com"
+IMAP_HOST = env("IMAP_HOST", _imap_default) or _imap_default
+IMAP_USER = env("IMAP_USER") or EMAIL_ADDRESS
+IMAP_PASSWORD = env("IMAP_PASSWORD") or EMAIL_PASSWORD
+
+# --- images + WhatsApp -------------------------------------------------------------------
+# DALL·E 3 was shut down in the API on 2026-05-12; GPT Image is its replacement.
+IMAGE_MODEL = env("IMAGE_MODEL", "gpt-image-2.6-flare")
+IMAGE_SIZE = env("IMAGE_SIZE")                    # empty = model default, e.g. "1024x1024"
+IMAGE_DAILY_LIMIT = int(env("IMAGE_DAILY_LIMIT", "20") or 20)
+IMAGE_TTL_DAYS = int(env("IMAGE_TTL_DAYS", "14") or 14)
+WHATSAPP_PHONE = env("WHATSAPP_PHONE")            # your own number incl. country code, e.g. +4791234567
+WHATSAPP_APIKEY = env("WHATSAPP_APIKEY")          # from the CallMeBot activation message
+# Public address of the app, used in WhatsApp links. Render sets RENDER_EXTERNAL_URL automatically.
+PUBLIC_BASE_URL = env("PUBLIC_BASE_URL") or env("RENDER_EXTERNAL_URL")
 
 # --- Shelly smart plug (Shelly Cloud Control API) ------------------------------------
 SHELLY_SERVER = env("SHELLY_SERVER").removeprefix("https://").rstrip("/")  # e.g. shelly-103-eu.shelly.cloud
@@ -114,6 +134,9 @@ def features() -> dict:
         "athletedata": bool(ATHLETEDATA_API_KEY and ANTHROPIC_API_KEY),
         "push": bool(VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY),
         "email": bool(IMAP_USER and IMAP_PASSWORD),
+        "email_send": bool(SMTP_SERVER and EMAIL_ADDRESS and EMAIL_PASSWORD),
+        "image": bool(OPENAI_API_KEY),
+        "whatsapp": bool(WHATSAPP_PHONE and WHATSAPP_APIKEY),
         "plug": bool(SHELLY_SERVER and SHELLY_AUTH_KEY and SHELLY_DEVICE_ID),
         "calendar": bool(CALENDAR_ICS_URLS),
         "light": bool(SHELLY_SERVER and SHELLY_AUTH_KEY and SHELLY_LIGHT_DEVICE_ID),

@@ -16,6 +16,10 @@ HTTP (all require  Authorization: Bearer <JARVIS_APP_TOKEN>  unless noted)
   POST /api/game/jobs/{id}/cancel
   GET  /api/game/files          file list            GET /api/game/file?path=  one file (text)
   GET  /api/game/download       the whole game folder as a zip
+  POST /api/image               {"prompt", "whatsapp": bool} -> {"url", "sent"}
+  POST /api/whatsapp/test
+  GET  /api/email/drafts        POST /api/email/drafts/{id}/send   DELETE /api/email/drafts/{id}
+  GET  /img/{token}.png         (no header: 43-char random capability URL, so WhatsApp can open it)
 WebSockets
   /ws/ui      first message {"token": APP_TOKEN}            -> live logs/metrics
   /ws/device  first message {"type":"hello","token": DEVICE_TOKEN, ...}
@@ -39,6 +43,7 @@ import widgets
 from brain import Jarvis
 from devices import DeviceHub
 from game_agent import GameAgent, WorkspaceError
+import messaging
 from power import SmartPlug
 from store import LogBus, Store
 
@@ -51,7 +56,9 @@ bus = LogBus()
 hub = DeviceHub(bus)
 plug = SmartPlug()
 light = SmartPlug(device_id=config.SHELLY_LIGHT_DEVICE_ID, channel=config.SHELLY_LIGHT_CHANNEL)
-jarvis = Jarvis(store, bus, hub, plug, light)
+images = messaging.Images(store, bus)
+mailer = messaging.Mailer(store, bus)
+jarvis = Jarvis(store, bus, hub, plug, light, images=images, mailer=mailer)
 game = GameAgent(bus, tracker=jarvis.track)
 jarvis.game = game
 
@@ -266,6 +273,70 @@ async def push_test():
 @app.post("/api/report/run", dependencies=[Depends(require_app)])
 async def report_now():
     return {"text": await run_morning_report("manuell")}
+
+
+# ------------------------------------------------------------------ images, WhatsApp, e-mail
+class ImageReq(BaseModel):
+    prompt: str = Field(min_length=3, max_length=4000)
+    whatsapp: bool = False
+
+
+@app.post("/api/image", dependencies=[Depends(require_app)])
+async def make_image(req: ImageReq):
+    try:
+        img = await images.generate(req.prompt)
+        sent = False
+        if req.whatsapp:
+            if not img["url"].startswith("http"):
+                raise messaging.MessagingError("PUBLIC_BASE_URL mangler, så WhatsApp-lenken kan ikke lages.")
+            await messaging.whatsapp_send(f"Jarvis: bildet ditt er klart\n{img['url']}")
+            sent = True
+        return {"url": img["url"], "sent": sent}
+    except messaging.MessagingError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/img/{name}")
+async def image_file(name: str):
+    path = images.path_for(name.removesuffix(".png")) if name.endswith(".png") else None
+    if not path:
+        await asyncio.sleep(0.3)
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/png", headers={
+        "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'", "Referrer-Policy": "no-referrer",
+        "X-Robots-Tag": "noindex"})
+
+
+@app.post("/api/whatsapp/test", dependencies=[Depends(require_app)])
+async def whatsapp_test():
+    try:
+        await messaging.whatsapp_send("Jarvis: WhatsApp-varsler fungerer.")
+    except messaging.MessagingError as exc:
+        raise HTTPException(400, str(exc))
+    return {"ok": True}
+
+
+@app.get("/api/email/drafts", dependencies=[Depends(require_app)])
+async def email_drafts():
+    return {"drafts": list(mailer.drafts().values()), "configured": mailer.configured}
+
+
+@app.post("/api/email/drafts/{draft_id}/send", dependencies=[Depends(require_app)])
+async def email_send(draft_id: str):
+    """The tap on 'Send' in the app IS the user's confirmation."""
+    try:
+        d = await mailer.send_draft(draft_id)
+    except messaging.MessagingError as exc:
+        raise HTTPException(400, str(exc))
+    return {"ok": True, "to": d["to"], "subject": d["subject"]}
+
+
+@app.delete("/api/email/drafts/{draft_id}", dependencies=[Depends(require_app)])
+async def email_discard(draft_id: str):
+    if not mailer.discard(draft_id):
+        raise HTTPException(404, "Fant ikke utkastet")
+    return {"ok": True}
 
 
 @app.get("/healthz")

@@ -378,10 +378,37 @@ async function send(text) {
     say(r.reply); // sets 'speaking' on start, 'idle' when done (or immediately when voice is off)
     if (r.actions?.some((a) => ['set_light', 'set_focus'].includes(a))) loadToggles();
     if (r.actions?.some((a) => a.startsWith('game_'))) loadGame();
+    for (const url of r.images || []) showImage(url);
+    for (const d of r.drafts || []) showDraft(d);
   } catch (e) {
     pending.className = 'msg ai glass err'; pending.innerHTML = aiHTML(esc(e.message)); setMode('idle');
   } finally { busy = false; }
 }
+// Generated images: shown in the chat (same-origin /img/<random>.png, rendered as <img>, never as HTML)
+function showImage(url) {
+  const safe = esc(url);
+  bubble('ai glass img', `<a href="${safe}" target="_blank" rel="noopener"><img src="${safe}" alt="Generert bilde" loading="lazy"></a>`);
+}
+// E-mail drafts: nothing is sent until you tap Send (or say "ja, send" in a new message)
+function showDraft(d) {
+  const el = bubble('ai glass draft', `<div class="draft-head">E-postutkast</div>
+    <div class="draft-meta"><b>Til:</b> ${esc(d.to.join(', '))}<br><b>Emne:</b> ${esc(d.subject)}</div>
+    <div class="draft-body">${esc(d.body)}</div>
+    <div class="draft-actions"><button class="pill" data-act="send">Send</button><button class="pill danger" data-act="discard">Forkast</button></div>`);
+  el.addEventListener('click', async (e) => {
+    const act = e.target.closest('button')?.dataset.act;
+    if (!act) return;
+    el.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try {
+      if (act === 'send') { await postJSON(`/api/email/drafts/${encodeURIComponent(d.id)}/send`, {}); el.querySelector('.draft-actions').textContent = 'Sendt ✓'; log(`E-post sendt til ${d.to.join(', ')}`, 'ok'); }
+      else { await api(`/api/email/drafts/${encodeURIComponent(d.id)}`, { method: 'DELETE' }); el.querySelector('.draft-actions').textContent = 'Forkastet'; }
+    } catch (err) { log(err.message, 'error'); el.querySelectorAll('button').forEach((b) => { b.disabled = false; }); }
+  });
+}
+async function loadDrafts() {
+  try { const r = await api('/api/email/drafts'); for (const d of r.drafts) showDraft(d); } catch { /* optional feature */ }
+}
+
 const input = $('#text');
 input.addEventListener('input', () => $('#bar').classList.toggle('has-text', input.value.length > 0));
 $('#bar').addEventListener('submit', (e) => {
@@ -545,6 +572,10 @@ function b64ToBytes(b64) {
   const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
   return Uint8Array.from(s, (c) => c.charCodeAt(0));
 }
+$('#wa-test').addEventListener('click', async () => {
+  try { await postJSON('/api/whatsapp/test', {}); log('WhatsApp-testmelding sendt', 'ok'); }
+  catch (e) { log(`WhatsApp: ${e.message}`, 'error'); }
+});
 $('#push').addEventListener('click', async () => {
   try {
     if (!('serviceWorker' in navigator) || !('PushManager' in window))
@@ -578,6 +609,7 @@ async function refresh() {
   $('#mic').title = canHear ? 'Snakk med Jarvis' : 'Nettleseren mangler talegjenkjenning';
   $('#features').textContent = Object.entries(state.features).filter(([, v]) => v).map(([k]) => k).join(' · ') || 'ingen';
   loadWeather(); loadCalendar(); loadToggles(); loadGame();
+  if (state.features.email_send && !$('#chat .draft')) loadDrafts();
 }
 setInterval(() => token && loadWeather(), 10 * 60e3);
 setInterval(() => token && loadCalendar(), 5 * 60e3);

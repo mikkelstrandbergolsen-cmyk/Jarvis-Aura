@@ -10,7 +10,7 @@ services:
     name: jarvis-cloud
     runtime: python
     # Minste betalte instanstype (0,5 CPU / 512 MB). Velg en større i dashbordet ved behov.
-    plan: starter
+    plan: 0.5c-512mb
     region: frankfurt
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn server:app --app-dir server --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers
@@ -67,10 +67,28 @@ services:
       # ---------- valgfritt (la stå tomt = funksjonen er av) ----------
       - key: ATHLETEDATA_API_KEY
         sync: false
-      - key: IMAP_USER
+      # ---------- e-post: SMTP sender, IMAP leser (samme konto, se README) ----------
+      - key: SMTP_SERVER
+        sync: false               # f.eks. smtp.gmail.com eller smtp.mail.me.com (iCloud)
+      - key: SMTP_PORT
+        value: "587"
+      - key: EMAIL_ADDRESS
         sync: false
-      - key: IMAP_PASSWORD
-        sync: false
+      - key: EMAIL_PASSWORD
+        sync: false               # app-passord, ALDRI vanlig passord
+      - key: IMAP_HOST
+        sync: false               # tom = utledes fra SMTP_SERVER (smtp.x -> imap.x)
+      # ---------- bilder + WhatsApp ----------
+      - key: IMAGE_MODEL
+        value: gpt-image-2.6-flare
+      - key: IMAGE_DAILY_LIMIT
+        value: "20"
+      - key: IMAGE_TTL_DAYS
+        value: "14"
+      - key: WHATSAPP_PHONE
+        sync: false               # ditt eget nummer med landkode, f.eks. +4791234567
+      - key: WHATSAPP_APIKEY
+        sync: false               # fra CallMeBot-aktiveringen
       - key: SHELLY_SERVER
         sync: false
       - key: SHELLY_AUTH_KEY
@@ -80,7 +98,7 @@ services:
       - key: SHELLY_LIGHT_DEVICE_ID
         sync: false
       - key: CALENDAR_ICS_URLS
-        sync: false
+        sync: false               # iCloud: webcal://pXX-caldav.icloud.com/published/2/... (kommaseparert ved flere)
       - key: MET_USER_AGENT
         sync: false
       # ---------- faste verdier ----------

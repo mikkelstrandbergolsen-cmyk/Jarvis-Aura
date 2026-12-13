@@ -36,7 +36,8 @@ async def morning_report(anthropic_client) -> tuple[str, dict]:
     for _ in range(4):  # the API may return pause_turn during long server-side tool loops
         resp = await anthropic_client.beta.messages.create(
             model=config.CLAUDE_MODEL,
-            max_tokens=1200,
+            max_tokens=4000,  # room for adaptive thinking on current models
+            output_config={"effort": "medium"},
             system=REPORT_SYSTEM,
             messages=messages,
             mcp_servers=[{
@@ -62,7 +63,7 @@ async def morning_report(anthropic_client) -> tuple[str, dict]:
     return text or "Morgenrapporten kunne ikke lages i dag.", usage
 
 
-# ------------------------------------------------------------------ e-mail (IMAP, read-only)
+# ------------------------------------------------------------------ e-mail (IMAP, read-only; sending is in messaging.py)
 def _decode(value: str | None) -> str:
     try:
         return str(make_header(decode_header(value or "")))
@@ -118,7 +119,7 @@ async def summarize_mail(anthropic_client, mails: list[dict]) -> tuple[str, dict
     if not mails:
         return "Du har ingen uleste e-poster.", {"input": 0, "output": 0}
     resp = await anthropic_client.messages.create(  # NB: no tools here, so e-mail content can't trigger actions
-        model=config.CLAUDE_MODEL, max_tokens=600, system=MAIL_SYSTEM,
+        model=config.CLAUDE_MODEL, max_tokens=2000, output_config={"effort": "low"}, system=MAIL_SYSTEM,
         messages=[{"role": "user", "content": "<emails>\n" + json.dumps(mails, ensure_ascii=False) + "\n</emails>"}],
     )
     text = "".join(b.text for b in resp.content if b.type == "text").strip()

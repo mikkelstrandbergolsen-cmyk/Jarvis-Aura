@@ -6,6 +6,10 @@ Security model
 - launch_app only accepts app ids the desktop client itself announced (and the client re-checks them).
 - game_task only hands a written instruction to the game agent, which can touch nothing outside GAME_DIR
   (see game_agent.py). It never runs shell commands.
+- E-mail is two-step: draft_email only creates a draft. send_email_draft refuses unless the user's CURRENT message
+  is a plain confirmation ("ja, send") and the draft was created in an EARLIER turn, so the model can never
+  draft-and-send on its own. The app also has Send/Avbryt buttons on the draft.
+- WhatsApp goes only to the owner's own number (CallMeBot can't send to anyone else).
 - read_emails / morning_report return their text DIRECTLY to the user and end the turn. E-mail content
   is therefore never fed back into a model that has tools, so a malicious e-mail can't boot/shut down the PC.
 """
@@ -17,6 +21,7 @@ from datetime import datetime
 
 import config
 import integrations
+import messaging
 import widgets
 from devices import DeviceHub
 from power import SmartPlug
@@ -26,6 +31,9 @@ SYSTEM = """Du er J.A.R.V.I.S., Mikkels personlige assistent. Du svarer på natu
 med en lun, britisk butler-aktig tone. Svarene blir LEST HØYT: maks 2–3 korte setninger, ingen markdown,
 ingen lister, ingen emojier. Bruk verktøyene når brukeren ber om en handling. Ikke påstå at noe er gjort
 før verktøyet har bekreftet det. Hvis noe feiler, si kort hva som skjedde.
+E-post: lag alltid et utkast med draft_email, les kort opp mottaker og emne, og spør «Skal jeg sende den?».
+Kall send_email_draft bare når brukeren har svart ja i en ny melding. Send aldri uten bekreftelse.
+Bilder: bruk generate_image. «Send til telefonen min» betyr send_to_phone=true (WhatsApp med lenke til bildet).
 
 Nåværende tilstand:
 {state}"""
@@ -52,15 +60,36 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {"instruction": {"type": "string"}}, "required": ["instruction"]}},
     {"name": "game_status", "description": "Status for spillagenten: pågående eller siste jobb.",
      "input_schema": {"type": "object", "properties": {}}},
+    {"name": "generate_image", "description": "Lag et bilde fra en beskrivelse (GPT Image). Med send_to_phone=true "
+     "sendes en WhatsApp-melding med lenke til bildet til brukerens egen telefon.",
+     "input_schema": {"type": "object", "properties": {
+         "prompt": {"type": "string", "description": "Detaljert bildebeskrivelse, gjerne på engelsk"},
+         "send_to_phone": {"type": "boolean"}}, "required": ["prompt"]}},
+    {"name": "send_whatsapp", "description": "Send en kort tekstmelding på WhatsApp til brukerens EGEN telefon.",
+     "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
+    {"name": "draft_email", "description": "Lag et e-postutkast som brukeren må bekrefte før det sendes. Sender IKKE.",
+     "input_schema": {"type": "object", "properties": {
+         "to": {"type": "array", "items": {"type": "string"}, "description": "E-postadresser"},
+         "subject": {"type": "string"}, "body": {"type": "string"}}, "required": ["to", "subject", "body"]}},
+    {"name": "send_email_draft", "description": "Send et utkast, KUN etter at brukeren har sagt ja i en ny melding.",
+     "input_schema": {"type": "object", "properties": {"draft_id": {"type": "string"}}, "required": ["draft_id"]}},
+    {"name": "discard_email_draft", "description": "Forkast et e-postutkast.",
+     "input_schema": {"type": "object", "properties": {"draft_id": {"type": "string"}}, "required": ["draft_id"]}},
     {"name": "morning_report", "description": "Gi dagens morgenrapport om søvn, restitusjon og trening.",
      "input_schema": {"type": "object", "properties": {"refresh": {"type": "boolean"}}}},
 ]
 
 
 class Jarvis:
-    def __init__(self, store: Store, bus: LogBus, hub: DeviceHub, plug: SmartPlug, light: SmartPlug | None = None, game=None):
+    def __init__(self, store: Store, bus: LogBus, hub: DeviceHub, plug: SmartPlug, light: SmartPlug | None = None,
+                 game=None, images=None, mailer=None):
         self.store, self.bus, self.hub, self.plug = store, bus, hub, plug
-        self.game = game  # GameAgent | None
+        self.game = game      # GameAgent | None
+        self.images = images  # messaging.Images | None
+        self.mailer = mailer  # messaging.Mailer | None
+        self.turn = 0         # increments per user message; used for the e-mail confirmation rule
+        self.user_text = ""   # the CURRENT user message, exactly as typed/spoken
+        self.extra: dict = {"images": [], "drafts": []}
         self.light = light or SmartPlug(device_id="")
         self.history: list[dict] = []  # plain text turns only
         self.client = None
@@ -90,6 +119,9 @@ class Jarvis:
             lines.append("- Ingen PC-er er tilkoblet (av, eller ikke logget inn).")
         lines.append(f"- Smartplugg: {'konfigurert' if self.plug.configured else 'ikke konfigurert'}. "
                      f"Lys-plugg: {'konfigurert' if self.light.configured else 'ikke konfigurert'}.")
+        if self.mailer:
+            for d in self.mailer.drafts().values():
+                lines.append(f"- Ventende e-postutkast {d['id']}: til {', '.join(d['to'])}, emne «{d['subject']}» (ikke sendt).")
         if agenda:
             lines.append(agenda)
         return "\n".join(lines)
@@ -103,6 +135,9 @@ class Jarvis:
             usage = {"input": 0, "output": 0}
             actions: list[str] = []
             messages = self.history[-8:] + [{"role": "user", "content": text}]
+            self.turn += 1
+            self.user_text = text
+            self.extra = {"images": [], "drafts": []}
             try:
                 agenda = widgets.agenda_text(await widgets.agenda())
             except Exception as exc:
@@ -144,7 +179,7 @@ class Jarvis:
             self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
             self.history = self.history[-12:]
             self.track(usage, time.perf_counter() - t0)
-            return {"reply": reply, "actions": actions}
+            return {"reply": reply, "actions": actions, **self.extra}
 
     # ------------------------------------------------------------ tools
     async def run_tool(self, name: str, args: dict) -> tuple[str, bool, dict]:
@@ -179,6 +214,41 @@ class Jarvis:
                 return f"Spillagenten har startet jobb {job['id']}. Følg med i Spillagent-kortet.", False, {}
             if name == "game_status":
                 return (self.game.status_text() if self.game else "Spillagenten er ikke satt opp."), False, {}
+            if name == "generate_image":
+                if not self.images:
+                    return "Bildegenerering er ikke satt opp.", False, {}
+                img = await self.images.generate(str(args.get("prompt", "")))
+                self.extra["images"].append(img["url"])
+                if not args.get("send_to_phone"):
+                    return "Bildet er laget og vises i appen.", False, {}
+                if not img["url"].startswith("http"):
+                    return "Bildet er laget, men PUBLIC_BASE_URL mangler, så jeg kan ikke lage en lenke til WhatsApp.", False, {}
+                await messaging.whatsapp_send(f"Jarvis: bildet ditt er klart ({img['prompt'][:120]})\n{img['url']}")
+                return "Bildet er laget og lenken er sendt til WhatsApp.", False, {}
+            if name == "send_whatsapp":
+                await messaging.whatsapp_send(str(args.get("text", "")))
+                return "Meldingen er sendt på WhatsApp.", False, {}
+            if name == "draft_email":
+                if not self.mailer:
+                    return "E-post er ikke satt opp.", False, {}
+                d = self.mailer.create_draft(args.get("to") or [], str(args.get("subject", "")), str(args.get("body", "")), self.turn)
+                self.extra["drafts"].append(d)
+                return (f"Utkast {d['id']} er laget, IKKE sendt. Les opp mottaker og emne kort, og spør om du skal sende.",
+                        False, {})
+            if name == "send_email_draft":
+                if not self.mailer:
+                    return "E-post er ikke satt opp.", False, {}
+                d = self.mailer.drafts().get(str(args.get("draft_id", "")))
+                if not d:
+                    return "Fant ikke utkastet.", False, {}
+                if d.get("turn", -1) >= self.turn or not messaging.is_confirmation(self.user_text):
+                    return ("Ikke sendt: brukeren må bekrefte med «ja, send» i en egen melding etter å ha hørt utkastet, "
+                            "eller trykke Send i appen."), False, {}
+                await self.mailer.send_draft(d["id"])
+                return f"E-posten til {', '.join(d['to'])} er sendt.", False, {}
+            if name == "discard_email_draft":
+                ok = self.mailer.discard(str(args.get("draft_id", ""))) if self.mailer else False
+                return ("Utkastet er forkastet." if ok else "Fant ikke utkastet."), False, {}
             if name == "read_emails":
                 if not config.IMAP_USER:
                     return "E-post er ikke satt opp (IMAP_USER/IMAP_PASSWORD).", True, {}
@@ -190,6 +260,9 @@ class Jarvis:
                 text, usage = await self.get_report(force=bool(args.get("refresh")))
                 return text, True, usage
             return f"Ukjent verktøy {name}", False, {}
+        except messaging.MessagingError as exc:
+            self.bus.log(f"{name}: {exc}", "warn")
+            return str(exc), False, {}
         except Exception as exc:
             self.bus.log(f"{name} feilet: {type(exc).__name__}: {exc}", "error")
             return f"Feil: {exc}", False, {}

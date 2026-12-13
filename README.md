@@ -7,7 +7,7 @@
  │ Nettleserstemme      │               │  ├ brain.py   Claude + verktøy│             │ (Windows, autostart)│
  │ Push-varsler         │◄── Web Push ──│  ├ 06:05 morgenrapport        │             └─────────────────────┘
  └──────────────────────┘               │  ├ AthleteData (MCP)          │   Shelly Cloud API
-                                        │  ├ Gmail (IMAP, kun lesing)   │──────────────► Smartplugg ─► PC
+                                        │  ├ E-post: IMAP les, SMTP send│──────────────► Smartplugg ─► PC
                                         │  ├ game_agent.py  Claude + GPT│
                                         │  └ /data (10 GB disk): SQLite │
                                         │      + mitt-3d-spill/         │
@@ -21,7 +21,8 @@ jarvis-cloud/
 │   ├── server.py         API, WebSockets, scheduler, PWA-servering
 │   ├── brain.py          Claude med fast verktøysett (PC, apper, e-post, rapport)
 │   ├── game_agent.py     Spillagenten: Claude skriver filer, GPT vurderer, kun i GAME_DIR
-│   ├── integrations.py   AthleteData-MCP, IMAP, Web Push, Whisper-reserve
+│   ├── integrations.py   AthleteData-MCP, IMAP (lese e-post), Web Push, Whisper-reserve
+│   ├── messaging.py      Bilder (GPT Image), WhatsApp (CallMeBot), e-postutkast + SMTP
 │   ├── devices.py        Registrering av PC-klienter + kommando/svar over WebSocket
 │   ├── power.py          Shelly-plugg med strømsikring
 │   ├── store.py          SQLite + loggstrøm
@@ -42,7 +43,8 @@ jarvis-cloud/
 | Anthropic | `ANTHROPIC_API_KEY` | console.anthropic.com |
 | OpenAI | `OPENAI_API_KEY` (GPT-review i spillagenten, Whisper-reserve) | platform.openai.com |
 | AthleteData | `ATHLETEDATA_API_KEY` (`sk_soma_…`) | athletedata.health/dashboard/mcp. **Abonnementet må være aktivt.** |
-| Gmail | `IMAP_PASSWORD` = **app-passord** | Google-konto → Sikkerhet → 2-trinnsbekreftelse → App-passord |
+| E-post | `SMTP_SERVER`, `EMAIL_ADDRESS`, `EMAIL_PASSWORD` = **app-passord** | Gmail: myaccount.google.com/apppasswords · iCloud: account.apple.com → App-spesifikke passord |
+| WhatsApp | `WHATSAPP_PHONE`, `WHATSAPP_APIKEY` | callmebot.com → «Free WhatsApp API»: send aktiveringsmeldingen fra telefonen din |
 | Shelly | `SHELLY_SERVER`, `SHELLY_AUTH_KEY`, `SHELLY_DEVICE_ID` | Shelly-appen → Innstillinger → Autorisasjonsnøkkel for sky |
 
 Kjør `pip install cryptography && python tools/gen_secrets.py` for tilgangsnøklene og VAPID-nøklene.
@@ -121,6 +123,31 @@ Innstillinger → Action-knapp → Snarvei → velg denne. Svaret leses da med i
 - **Auraen:** lytter (kula trekker seg sammen, resten dempes), tenker (spinner raskere), snakker (bølger i takt med
   ordgrensene fra talesyntesen). Nettleseren gir ikke ut lydsignalet fra talesyntese, så «takten» er en tilnærming.
 
+## Bilder til WhatsApp
+Si «generer et bilde av en rød drage over Vennesla og send det til telefonen min».
+- **DALL·E 3 finnes ikke lenger** i OpenAI-API-et (skrudd av 12. mai 2026). Jarvis bruker `IMAGE_MODEL`
+  (standard `gpt-image-2.6-flare`, rask; `gpt-image-2.6-sunburst` gir mer detaljer).
+- **CallMeBot kan bare sende tekst**, og bare til ditt eget nummer. Bildet lagres derfor på disken, og du får en
+  WhatsApp-melding med lenke (`https://DIN-APP.onrender.com/img/<tilfeldig>.png`). Lenken er lang og tilfeldig;
+  den som har lenken kan se akkurat det bildet. Bildene slettes etter `IMAGE_TTL_DAYS` dager.
+- Vil du ha selve bildet i WhatsApp (ikke lenke), må du bytte til en betalt leverandør med media-støtte, f.eks.
+  Twilio eller WhatsApp Cloud API.
+- Grense: `IMAGE_DAILY_LIMIT` bilder per døgn, så en feil ikke kan generere en stor regning.
+
+## E-post
+- **Lese:** «Les e-posten min» oppsummerer uleste e-poster (IMAP, skrivebeskyttet: ingenting markeres som lest).
+  IMAP bruker samme konto som SMTP; serveren utledes (`smtp.gmail.com` → `imap.gmail.com`). Sett `IMAP_HOST` om din er annerledes.
+- **Sende:** «Send en e-post til ola@example.com om at jeg kommer kl. 18». Jarvis lager et **utkast**, leser opp
+  mottaker og emne og spør. Den sendes først når du trykker **Send** på utkastet i chatten, eller svarer «ja, send» i en
+  ny melding. Dette håndheves i koden, ikke bare i instruksen til modellen: modellen kan ikke lage og sende i samme tur.
+- Utkast som ikke er sendt forsvinner etter 24 timer.
+
+## Kalender (iCloud)
+Kalender-widgeten og «Hva skjer i dag?» leser `CALENDAR_ICS_URLS`. Slik får du lenken:
+iPhone → Kalender → Kalendere → (i) ved kalenderen → slå på **Offentlig kalender** → Del lenke → lim inn i Render.
+`webcal://`-lenker gjøres om til `https://` automatisk. Flere kalendere: skill med komma. Gjentakende avtaler støttes.
+Kalenderen oppdateres hvert 5. minutt; iCloud kan selv bruke noen minutter på å publisere endringer.
+
 ## Spillagenten
 Skriv en oppgave i **Spillagent**-kortet, eller si «Jarvis, be spillagenten legge til …».
 1. Claude (`GAME_MODEL`) leser prosjektet og skriver filer i `/data/mitt-3d-spill` med fem verktøy:
@@ -174,6 +201,9 @@ NB: alle som har lenken kan se kalenderen. Lenken er lang og tilfeldig, men beha
 - Alt krever en lang, tilfeldig tilgangsnøkkel. PC-ene har sin **egen** nøkkel, ulik den på telefonen.
 - PC-en kjører **aldri** kommandoer fra skyen. Den starter bare app-ID-er som står i *sin egen* `apps.json`.
 - E-post leses skrivebeskyttet. Oppsummeringen lages av en modell **uten verktøy** og går rett til deg.
+  En e-post du har mottatt kan derfor ikke få Jarvis til å sende e-post eller WhatsApp.
+- Utgående e-post krever din bekreftelse (knapp eller «ja, send» i egen melding).
+- `/img/…`-lenkene er de eneste adressene uten tilgangsnøkkel, og de viser bare ett bilde hver.
   En e-post som skriver «skru på PC-en» kan dermed ikke utløse noe.
 - AthleteData-rapporten har bare tilgang til **lese**-verktøy. Den kan ikke endre treningsplanen eller sende økter til klokka.
 - Sensitive data (e-post og helsedata) sendes til Anthropic for oppsummering. Spillkode sendes til Anthropic og OpenAI.
