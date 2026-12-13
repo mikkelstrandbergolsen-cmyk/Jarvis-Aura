@@ -1,101 +1,30 @@
-# Render Blueprint for Jarvis Cloud.
-# Dashboard -> New -> Blueprint -> velg repoet. Render spør etter alle verdier merket «sync: false».
-#
-# NB: Krever BETALT instans. Gratis-instanser har ikke persistent disk og sovner ved inaktivitet
-# (da dør 06:05-rapporten og Mac-tilkoblingen). Disken faktureres per GB i tillegg.
-# Med disk er zero-downtime deploy slått av: hver deploy gir noen sekunders nedetid. Tjenesten kan ikke skaleres
-# til flere instanser, og det er bevisst (én prosess eier WebSockets og scheduleren).
+# Render Blueprint: Dashboard -> New -> Blueprint -> velg repoet.
+# Gratis-planen holder: kalenderen sendes på nytt fra Macen hver gang den kobler til, så ingen disk trengs.
 services:
   - type: web
-    name: jarvis-cloud
+    name: jarvis-agent
     runtime: python
-    # Minste betalte instanstype (0,5 CPU / 512 MB). Velg en større i dashbordet ved behov.
-    plan: 0.5c-512mb
+    plan: free
     region: frankfurt
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn server:app --app-dir server --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers
+    startCommand: uvicorn app:app --app-dir server --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers
     healthCheckPath: /healthz
-    disk:
-      name: jarvis-data
-      mountPath: /data          # alt utenfor /data slettes ved hver deploy
-      sizeGB: 10                # kan økes senere, men ALDRI reduseres
     envVars:
-      # ---------- lagring ----------
-      - key: DATA_DIR
-        value: /data
       - key: PYTHON_VERSION
         value: 3.12.7
-      # ---------- påkrevd: lag med  python tools/gen_secrets.py ----------
-      - key: JARVIS_APP_TOKEN
+      - key: JARVIS_TOKEN        # kopieres fra jarvis_config.json (oppstart.py legger den på utklippstavlen)
         sync: false
-      - key: JARVIS_DEVICE_TOKEN
+      - key: ANTHROPIC_API_KEY   # Claude som hjerne
         sync: false
-      - key: VAPID_PUBLIC_KEY
-        sync: false
-      - key: VAPID_PRIVATE_KEY
-        sync: false
-      - key: VAPID_SUBJECT
-        sync: false
-      # ---------- AI ----------
-      - key: ANTHROPIC_API_KEY
-        sync: false
-      - key: OPENAI_API_KEY
+      - key: OPENAI_API_KEY      # «... med ChatGPT»
         sync: false
       - key: CLAUDE_MODEL
         value: claude-sonnet-5-5
       - key: CLAUDE_EFFORT
         value: low
-      - key: SEARCH_FALLBACK
-        value: "on"               # off = bare gratis søk (ddgs), ingen betalt Claude-websøk som reserve
-      # ---------- valgfritt (la stå tomt = funksjonen er av) ----------
-      - key: ATHLETEDATA_API_KEY
-        sync: false
-      # ---------- e-post: SMTP sender, IMAP leser (samme konto, se README) ----------
-      - key: SMTP_SERVER
-        sync: false               # f.eks. smtp.gmail.com eller smtp.mail.me.com (iCloud)
-      - key: SMTP_PORT
-        value: "587"
-      - key: EMAIL_ADDRESS
-        sync: false
-      - key: EMAIL_PASSWORD
-        sync: false               # app-passord, ALDRI vanlig passord
-      - key: IMAP_HOST
-        sync: false               # tom = utledes fra SMTP_SERVER (smtp.x -> imap.x)
-      # ---------- bilder + WhatsApp ----------
-      - key: IMAGE_MODEL
-        value: gpt-image-2.6-flare
-      - key: IMAGE_DAILY_LIMIT
-        value: "20"
-      - key: IMAGE_TTL_DAYS
-        value: "14"
-      - key: WHATSAPP_PHONE
-        sync: false               # ditt eget nummer med landkode, f.eks. +4791234567
-      - key: WHATSAPP_APIKEY
-        sync: false               # fra CallMeBot-aktiveringen
-      - key: SHELLY_SERVER
-        sync: false
-      - key: SHELLY_AUTH_KEY
-        sync: false
-      - key: SHELLY_DEVICE_ID
-        sync: false
-      - key: SHELLY_LIGHT_DEVICE_ID
-        sync: false
-      - key: CALENDAR_FILES
-        value: Diverse ting som skjer.ics   # lokal fil i prosjektmappen (repoet MÅ være privat)
-      - key: CALENDAR_ICS_URLS
-        sync: false               # iCloud: webcal://pXX-caldav.icloud.com/published/2/... (kommaseparert ved flere)
-      - key: MET_USER_AGENT
-        sync: false
-      # ---------- faste verdier ----------
+      - key: OPENAI_MODEL
+        value: gpt-5-mini
       - key: USER_NAME
         value: Mikkel
-      - key: WEATHER_PLACE
-        value: Vennesla
-      - key: WEATHER_LAT
-        value: "58.2687"
-      - key: WEATHER_LON
-        value: "7.9716"
       - key: TIMEZONE
         value: Europe/Oslo
-      - key: REPORT_TIME
-        value: "06:05"

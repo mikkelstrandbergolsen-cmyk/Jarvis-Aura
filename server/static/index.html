@@ -1,141 +1,183 @@
-<!doctype html>
-<html lang="no">
+<!DOCTYPE html>
+<html lang="nb">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b0618" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="JARVIS" />
-  <link rel="apple-touch-icon" href="/icons/icon-180.png" />
-  <link rel="icon" href="/icons/icon-192.png" />
-  <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/style.css" />
-  <title>JARVIS</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>J.A.R.V.I.S.</title>
+<style>
+  :root { --bg:#05080d; --panel:#0b131c; --line:#16324a; --cyan:#3fd5ff; --dim:#7a93a8; --txt:#dbe8f3; --red:#ff5d6c; --ok:#4be3a1; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:radial-gradient(ellipse at top, #0c1a28 0%, var(--bg) 60%); color:var(--txt);
+         font:15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; min-height:100vh; }
+  main { max-width:880px; margin:0 auto; padding:24px 18px 40px; display:grid; gap:16px; }
+  header { display:flex; align-items:center; gap:18px; }
+  .core { width:64px; height:64px; border-radius:50%; border:2px solid var(--cyan); position:relative;
+          box-shadow:0 0 24px #3fd5ff55, inset 0 0 18px #3fd5ff44; flex:none; }
+  .core::after { content:""; position:absolute; inset:14px; border-radius:50%; background:var(--cyan); opacity:.35; }
+  .core.busy { animation:pulse 1s ease-in-out infinite; }
+  .core.listen { border-color:var(--ok); box-shadow:0 0 28px #4be3a188; }
+  @keyframes pulse { 50% { box-shadow:0 0 44px #3fd5ffaa, inset 0 0 26px #3fd5ff88; } }
+  h1 { margin:0; font-size:22px; letter-spacing:.35em; font-weight:600; color:var(--cyan); }
+  .status { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
+  .pill { font-size:12px; padding:2px 10px; border:1px solid var(--line); border-radius:99px; color:var(--dim); }
+  .pill.on { color:var(--ok); border-color:#1f5a44; } .pill.off { color:var(--red); border-color:#5a1f28; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px; }
+  .banner { border-color:#5a4a1f; color:#ffd479; display:none; }
+  #log { min-height:280px; max-height:52vh; overflow:auto; display:flex; flex-direction:column; gap:10px; }
+  .msg { white-space:pre-wrap; max-width:88%; padding:8px 12px; border-radius:12px; }
+  .me { align-self:flex-end; background:#12314a; }
+  .jarvis { align-self:flex-start; background:#0f1e2b; border:1px solid var(--line); }
+  .act { align-self:flex-start; font-size:12px; color:var(--dim); }
+  .act.bad { color:var(--red); }
+  form { display:flex; gap:10px; }
+  input[type=text], input[type=password] { flex:1; background:#08111a; border:1px solid var(--line); color:var(--txt);
+          border-radius:12px; padding:12px 14px; font-size:16px; outline:none; }
+  input:focus { border-color:var(--cyan); }
+  button { background:#0f2a3d; color:var(--cyan); border:1px solid var(--line); border-radius:12px; padding:0 16px;
+           font-size:15px; cursor:pointer; min-height:46px; }
+  button:hover { border-color:var(--cyan); }
+  #mic.on { color:var(--ok); border-color:var(--ok); }
+  ul { margin:6px 0 0; padding-left:18px; } li { color:var(--dim); } li b { color:var(--txt); font-weight:500; }
+  h2 { margin:0; font-size:13px; letter-spacing:.2em; color:var(--dim); font-weight:600; }
+  #login { display:none; }
+</style>
 </head>
-<body data-mode="idle">
-  <canvas id="aura" aria-hidden="true"></canvas>
-
-  <!-- SVG icon sprite -->
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <defs>
-      <symbol id="i-spark" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.5c.5 5.6 4.9 10 10.5 10.5-5.6.5-10 4.9-10.5 10.5C11.5 16.9 7.1 12.5 1.5 12 7.1 11.5 11.5 7.1 12 1.5Z"/></symbol>
-      <symbol id="i-mic" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm7 9a7 7 0 0 1-14 0m7 7v3"/></symbol>
-      <symbol id="i-send" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 12 20 4l-6 16-3-7-7-1Z"/></symbol>
-      <symbol id="i-clock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g></symbol>
-      <symbol id="i-cal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></g></symbol>
-      <symbol id="i-bulb" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M9 18h6m-5 3h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z"/></symbol>
-      <symbol id="i-focus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></g></symbol>
-      <symbol id="i-gear" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></g></symbol>
-      <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.5v13l11-6.5-11-6.5Z"/></symbol>
-      <symbol id="i-x" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></symbol>
-      <!-- weather -->
-      <symbol id="w-clear" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="16" cy="16" r="6"/><path d="M16 3v3m0 20v3M3 16h3m20 0h3M6.8 6.8l2.1 2.1m14.2 14.2 2.1 2.1M6.8 25.2l2.1-2.1M23.1 8.9l2.1-2.1"/></g></symbol>
-      <symbol id="w-partly" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v2M5 12h2M7.1 7.1l1.4 1.4M16.9 7.1l-1.4 1.4"/><path d="M8.6 14.5A4.5 4.5 0 0 1 16.5 11"/><path d="M10 27h13a5 5 0 0 0 .6-10 6.5 6.5 0 0 0-12.4 1.6A4.3 4.3 0 0 0 10 27Z"/></g></symbol>
-      <symbol id="w-cloudy" viewBox="0 0 32 32"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M9 25h15a5.5 5.5 0 0 0 .7-11 7.5 7.5 0 0 0-14.3 1.8A4.6 4.6 0 0 0 9 25Z"/></symbol>
-      <symbol id="w-rain" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 20h15a5.5 5.5 0 0 0 .7-11 7.5 7.5 0 0 0-14.3 1.8A4.6 4.6 0 0 0 9 20Z"/><path d="M11 24l-1 3m6-3-1 3m6-3-1 3"/></g></symbol>
-      <symbol id="w-snow" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 19h15a5.5 5.5 0 0 0 .7-11 7.5 7.5 0 0 0-14.3 1.8A4.6 4.6 0 0 0 9 19Z"/><circle cx="11" cy="24" r=".6" fill="currentColor"/><circle cx="16" cy="26" r=".6" fill="currentColor"/><circle cx="21" cy="24" r=".6" fill="currentColor"/></g></symbol>
-      <symbol id="w-fog" viewBox="0 0 32 32"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M5 12h22M8 17h18M5 22h20"/></symbol>
-      <symbol id="w-thunder" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M9 19h15a5.5 5.5 0 0 0 .7-11 7.5 7.5 0 0 0-14.3 1.8A4.6 4.6 0 0 0 9 19Z"/><path d="m17 20-3 5h4l-2 4"/></g></symbol>
-    </defs>
-  </svg>
-
-  <header id="top">
-    <div class="brand"><svg class="spark"><use href="#i-spark"/></svg>JARVIS</div>
-    <div class="top-right">
-      <span id="link" class="dot" title="Frakoblet"></span>
-      <button id="open-settings" class="icon-btn" aria-label="Innstillinger"><svg><use href="#i-gear"/></svg></button>
+<body>
+<main>
+  <header>
+    <div class="core" id="core"></div>
+    <div>
+      <h1>J.A.R.V.I.S.</h1>
+      <div class="status">
+        <span class="pill" id="pMac">Mac: …</span>
+        <span class="pill" id="pBrain">Hjerne: …</span>
+        <span class="pill" id="pVoice">Stemme: …</span>
+      </div>
     </div>
   </header>
 
-  <div id="layout">
-    <main id="stage">
-      <h1 id="greeting">God morgen</h1>
-      <div id="orb-anchor" aria-hidden="true"></div>
-      <p id="mode-label" aria-live="polite"></p>
-      <section id="chat" aria-live="polite"></section>
-    </main>
+  <div class="panel banner" id="voiceBanner"></div>
 
-    <aside id="widgets">
-      <div class="row2">
-        <article class="glass card" id="w-weather">
-          <svg class="wx"><use href="#w-cloudy"/></svg>
-          <div class="divider"></div>
-          <div><div class="big" id="wx-temp">–°C</div><div class="sub" id="wx-place">Vennesla</div></div>
-        </article>
-        <article class="glass card" id="w-clock">
-          <svg class="ic"><use href="#i-clock"/></svg>
-          <div class="big" id="clock">--:--</div>
-        </article>
-      </div>
-
-      <article class="glass card col" id="w-cal">
-        <div class="card-head"><svg class="ic"><use href="#i-cal"/></svg><span>I dag</span></div>
-        <ul id="cal-list"><li class="muted">Laster …</li></ul>
-      </article>
-
-      <div class="row2">
-        <label class="glass card toggle" id="t-lys">
-          <svg class="ic"><use href="#i-bulb"/></svg><span>Lys</span>
-          <input type="checkbox" data-toggle="lys" disabled /><i class="switch"></i>
-        </label>
-        <label class="glass card toggle" id="t-fokus">
-          <svg class="ic"><use href="#i-focus"/></svg><span>Fokus</span>
-          <input type="checkbox" data-toggle="fokus" disabled /><i class="switch"></i>
-        </label>
-      </div>
-
-      <article class="glass card col" id="w-report" hidden>
-        <div class="card-head"><svg class="ic"><use href="#i-spark"/></svg><span>Morgenrapport</span>
-          <button id="report-play" class="pill end"><svg><use href="#i-play"/></svg>Spill</button></div>
-        <p id="report-text"></p>
-      </article>
-    </aside>
+  <div class="panel" id="login">
+    <form id="loginForm"><input type="password" id="tokenInput" placeholder="Lim inn Jarvis-nøkkelen (fra jarvis_config.json)"><button>Logg inn</button></form>
   </div>
 
-  <form id="bar" autocomplete="off">
-    <input id="text" enterkeyhint="send" placeholder="Spør Jarvis" aria-label="Spør Jarvis" />
-    <button id="send" type="submit" aria-label="Send"><svg><use href="#i-send"/></svg></button>
-    <button id="mic" type="button" aria-label="Snakk med Jarvis"><svg><use href="#i-mic"/></svg></button>
+  <div class="panel" id="log"></div>
+
+  <form id="cmd">
+    <button type="button" id="mic" title="Snakk">🎙</button>
+    <input type="text" id="text" placeholder="«Åpne google-fane», «søk på nettet etter Yr», «skriv et dikt med ChatGPT» …" autocomplete="off">
+    <button>Send</button>
   </form>
 
-  <!-- settings drawer: logs, metrics, voice, push -->
-  <div id="drawer" hidden>
-    <div class="glass sheet">
-      <div class="card-head"><span>Innstillinger</span><button id="close-settings" class="icon-btn end" aria-label="Lukk"><svg><use href="#i-x"/></svg></button></div>
-      <div class="setting"><span>Stemme (nettleser, gratis)</span><label class="toggle inline"><input type="checkbox" id="voice" /><i class="switch"></i></label></div>
-      <div class="setting"><span>Stemmevalg<br><small id="voice-info" class="muted small"></small></span><select id="voice-pick" class="select" aria-label="Stemme"></select></div>
-      <div class="setting"><span>Tempo</span>
-        <select id="voice-rate" class="select short" aria-label="Taletempo">
-          <option value="0.85">Rolig</option><option value="1">Normal</option><option value="1.15">Rask</option>
-        </select>
-        <button id="voice-test" class="pill" type="button">Test</button></div>
-      <div class="setting"><span>Talegjenkjenning</span>
-        <select id="stt-pick" class="select" aria-label="Talegjenkjenning">
-          <option value="auto">Automatisk</option><option value="browser">Nettleser (gratis)</option><option value="whisper">Whisper (OpenAI)</option>
-        </select></div>
-      <div class="setting"><span>Push-varsler</span><button id="push" class="pill">Aktiver</button></div>
-      <div class="setting"><span>WhatsApp (CallMeBot)</span><button id="wa-test" class="pill">Test</button></div>
-      <div class="setting"><span>Token-hastighet</span><b id="tps">0 tok/s</b></div>
-      <div class="setting"><span>Tokens totalt</span><b id="tok">0</b></div>
-      <div class="setting"><span>Tilkoblet</span><b id="features" class="muted small"></b></div>
-      <div class="log-head">Systemlogg</div>
-      <div id="log"></div>
-      <button id="logout" class="pill danger">Logg ut</button>
-    </div>
+  <div class="panel">
+    <h2>KALENDER – NESTE 7 DAGER</h2>
+    <ul id="events"><li>Venter på Macen …</li></ul>
   </div>
+</main>
 
-  <dialog id="login">
-    <form method="dialog" id="login-form" class="glass">
-      <div class="brand big"><svg class="spark"><use href="#i-spark"/></svg>JARVIS</div>
-      <p>Lim inn tilgangsnøkkelen din.</p>
-      <input id="token" type="password" autocomplete="current-password" placeholder="JARVIS_APP_TOKEN" required />
-      <button type="submit" class="pill wide">Koble til</button>
-      <p id="login-err" class="err"></p>
-    </form>
-  </dialog>
+<script>
+// ---------- nøkkel: fra #token=... (oppstart.py åpner siden slik) eller lagret ----------
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.get("token")) { localStorage.setItem("jarvisToken", hash.get("token")); history.replaceState(null, "", location.pathname); }
+let token = localStorage.getItem("jarvisToken") || "";
+const $ = (id) => document.getElementById(id);
 
-  <script src="/app.js" type="module"></script>
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 401) { showLogin(); throw new Error("401"); }
+  return r.json();
+}
+function showLogin() { $("login").style.display = "block"; }
+$("loginForm").onsubmit = (e) => { e.preventDefault(); token = $("tokenInput").value.trim();
+  localStorage.setItem("jarvisToken", token); $("login").style.display = "none"; refresh(); };
+
+// ---------- stemme: låst til Henrik (norsk, mann). Ingen damestemmer, aldri. ----------
+let henrik = null;
+function pickVoice() {
+  const voices = speechSynthesis.getVoices();
+  const norsk = voices.filter(v => /^(nb|no|nn)([-_]|$)/i.test(v.lang));
+  const cands = norsk.filter(v => /henrik/i.test(v.name));
+  henrik = cands.find(v => /premium/i.test(v.name)) || cands.find(v => /enhanced|forbedret/i.test(v.name)) || cands[0] || null;
+  const pill = $("pVoice"), banner = $("voiceBanner");
+  if (henrik) {
+    pill.textContent = "Stemme: " + henrik.name; pill.className = "pill on"; banner.style.display = "none";
+  } else if (voices.length) {
+    pill.textContent = "Stemme: Henrik mangler"; pill.className = "pill off";
+    banner.style.display = "block";
+    banner.innerHTML = "Henrik-stemmen er ikke installert, så Jarvis svarer bare med tekst (damestemmer brukes aldri).<br>" +
+      "Mac: Systeminnstillinger → Tilgjengelighet → Opplest innhold → Systemstemme → <b>Administrer stemmer</b> → Norsk → huk av <b>Henrik (Premium)</b>. " +
+      "Last deretter inn siden på nytt (Safari viser Premium-stemmer mest pålitelig).";
+  }
+}
+speechSynthesis.onvoiceschanged = pickVoice; pickVoice(); setTimeout(pickVoice, 800);
+
+function speak(text) {
+  if (!henrik || !text) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text.replace(/[*#_`]/g, ""));
+  u.voice = henrik; u.lang = henrik.lang; u.rate = 1.02; u.pitch = 0.85;  // litt dypere
+  speechSynthesis.speak(u);
+}
+
+// ---------- chat ----------
+function add(cls, text) {
+  const d = document.createElement("div"); d.className = "msg " + cls; d.textContent = text;
+  $("log").appendChild(d); $("log").scrollTop = 1e9; return d;
+}
+async function send(text) {
+  text = text.trim(); if (!text) return;
+  add("me", text); $("core").classList.add("busy");
+  try {
+    const res = await api("/api/chat", { text });
+    for (const a of res.actions || []) {
+      const d = add("act" + (a.ok ? "" : " bad"), (a.ok ? "✓ " : "✗ ") + a.tool + (a.ok ? "" : " – " + a.message));
+      d.classList.remove("msg");
+    }
+    add("jarvis", res.reply); speak(res.reply);
+  } catch (e) { if (e.message !== "401") add("jarvis", "Fikk ikke kontakt med serveren."); }
+  $("core").classList.remove("busy"); refresh();
+}
+$("cmd").onsubmit = (e) => { e.preventDefault(); const t = $("text").value; $("text").value = ""; send(t); };
+
+// ---------- mikrofon (nettleserens talegjenkjenning, norsk) ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) $("mic").style.display = "none";
+let rec = null;
+$("mic").onclick = () => {
+  if (rec) { rec.stop(); return; }
+  speechSynthesis.cancel();
+  rec = new SR(); rec.lang = "nb-NO"; rec.interimResults = true;
+  rec.onresult = (e) => { const r = e.results[e.results.length - 1]; $("text").value = r[0].transcript;
+    if (r.isFinal) { const t = $("text").value; $("text").value = ""; send(t); } };
+  rec.onend = () => { rec = null; $("mic").classList.remove("on"); $("core").classList.remove("listen"); };
+  rec.start(); $("mic").classList.add("on"); $("core").classList.add("listen");
+};
+
+// ---------- status + kalender ----------
+async function refresh() {
+  if (!token) { showLogin(); return; }
+  try {
+    const s = await api("/api/status");
+    $("pMac").textContent = s.mac ? "Mac: tilkoblet" : "Mac: frakoblet"; $("pMac").className = "pill " + (s.mac ? "on" : "off");
+    $("pBrain").textContent = "Hjerne: " + s.brain + (s.chatgpt ? " · ChatGPT" : "");
+    const ul = $("events"); ul.innerHTML = "";
+    if (!s.calendar.name) ul.innerHTML = "<li>Venter på at Macen sender kalenderen …</li>";
+    else if (!s.events.length) ul.innerHTML = "<li>Ingen hendelser de neste 7 dagene.</li>";
+    for (const e of s.events) {
+      const d = new Date(e.start), li = document.createElement("li");
+      const when = d.toLocaleDateString("nb-NO", { weekday: "short", day: "numeric", month: "short" }) +
+        (e.all_day ? "" : " " + d.toLocaleTimeString("nb-NO", { hour: "2-digit", minute: "2-digit" }));
+      li.innerHTML = when + " – <b></b>"; li.querySelector("b").textContent = e.title; ul.appendChild(li);
+    }
+  } catch (e) {}
+}
+refresh(); setInterval(refresh, 15000);
+if (token) add("jarvis", "Til tjeneste, sir. Skriv eller trykk på mikrofonen.");
+</script>
 </body>
 </html>

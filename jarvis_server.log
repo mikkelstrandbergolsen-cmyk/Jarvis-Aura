@@ -1,0 +1,4 @@
+ERROR:    [Errno 48] error while attempting to bind on address ('127.0.0.1', 8765): address already in use
+2026-12-13 21:22:09,840 INFO Mac tilkoblet: edu6621227-sin-Macbook-J3V2YQXF0W
+2026-12-13 21:22:09,909 INFO Kalender mottatt: Diverse ting som skjer.ics (0 hendelser neste 60 dager)
+2026-12-13 21:22:59,959 INFO Mac frakoblet

@@ -1,0 +1,11 @@
+{
+  "server_url": "",
+  "token": "Fq05ob0IjArud9b6BBAMqOMQyNW8_e2bxdZiZHOcP0E",
+  "whatsapp_nummer": "",
+  "kalenderfiler": [
+    "Diverse ting som skjer.ics"
+  ],
+  "anthropic_api_key": "",
+  "openai_api_key": "",
+  "_info": "server_url fylles inn automatisk. API-nøklene brukes bare når serveren kjører lokalt; på Render legges de inn som miljøvariabler. whatsapp_nummer: ditt nummer med landkode, f.eks. +4791234567."
+}
