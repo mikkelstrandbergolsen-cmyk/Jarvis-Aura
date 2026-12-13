@@ -3,12 +3,17 @@ J.A.R.V.I.S. desktop client – keeps a WebSocket uplink to the Cloud Brain and 
 
 Security model
 - Outbound connection only (wss://). Nothing listens on your PC; no router ports are opened.
-- The server can only reference app IDs from apps.json on THIS machine. It never sends command lines,
-  so even a compromised server cannot run arbitrary programs here.
-- Shutdown uses Windows' own delayed shutdown (60 s) and can be cancelled.
+- The server never sends command lines. It can only ask for:
+    launch   <app id>   an entry in apps.json on THIS machine
+    open_app <name>     macOS only, and only if JARVIS_ALLOW_ANY_APP=true: runs  open -a <name>  (no shell).
+                        That can only start an app that is installed in Applications; it cannot pass arguments.
+    open_url <url>      http/https only, opened in a new tab of the default browser (Python's webbrowser module)
+  Nothing here ever uses os.system or shell=True, so a compromised server or a manipulated AI answer cannot run
+  "rm -rf …" or similar on this machine.
+- Shutdown uses Windows' own delayed shutdown (60 s) and can be cancelled (Windows only).
 
-Config: client/.env (JARVIS_URL, JARVIS_DEVICE_TOKEN, JARVIS_DEVICE_NAME) and client/apps.json.
-Run:    pythonw jarvis_client.py   (no console window)  – see install_windows.ps1 for autostart.
+Config: client/.env (JARVIS_URL, JARVIS_DEVICE_TOKEN, JARVIS_DEVICE_NAME, JARVIS_ALLOW_ANY_APP) and client/apps.json.
+Run:    Mac: ./install_mac.sh (autostart via launchd)   Windows: install_windows.ps1
 """
 from __future__ import annotations
 
@@ -21,6 +26,8 @@ import platform
 import random
 import subprocess
 import sys
+import webbrowser
+from urllib.parse import urlsplit
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -47,6 +54,10 @@ URL = os.environ.get("JARVIS_URL", "").rstrip("/")            # e.g. wss://jarvi
 TOKEN = os.environ.get("JARVIS_DEVICE_TOKEN", "")
 NAME = os.environ.get("JARVIS_DEVICE_NAME", "desktop")
 IS_WINDOWS = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+# Mac: allow "open Spotify" for ANY installed app by name (open -a). Default on for Mac, off elsewhere.
+ALLOW_ANY_APP = IS_MAC and os.environ.get("JARVIS_ALLOW_ANY_APP", "true").lower() in ("1", "true", "yes", "ja")
+APP_NAME_RE = re.compile(r"^[\w][\w .&+'()-]{0,59}$")  # no slashes, quotes or leading dash
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
@@ -57,6 +68,7 @@ log = logging.getLogger("jarvis-client")
 
 
 PROCESS_RE = re.compile(r"^[\w .()-]{1,64}\.exe$", re.I)
+MAC_APP_RE = re.compile(r"^[\w][\w .&+()-]{0,59}$")  # used inside AppleScript: no quotes allowed
 
 
 def load_focus_list() -> list[str]:
@@ -65,11 +77,12 @@ def load_focus_list() -> list[str]:
     if not path.exists():
         return []
     names = json.loads(path.read_text(encoding="utf-8")).get("_focus_close", [])
-    return [n for n in names if isinstance(n, str) and PROCESS_RE.match(n)]
+    ok = PROCESS_RE if IS_WINDOWS else MAC_APP_RE  # Windows: "Discord.exe", Mac: "Discord"
+    return [n for n in names if isinstance(n, str) and ok.match(n) and (IS_WINDOWS or not n.lower().endswith(".exe"))]
 
 
 def load_apps() -> dict[str, dict]:
-    """apps.json: {"discord": {"name": "Discord", "run": [...]} | {"open": "steam://..."}}"""
+    """apps.json: {"spotify": {"name": "Spotify", "mac_app": "Spotify"}} | {"run": [...]} | {"open": "steam://..."}"""
     path = HERE / "apps.json"
     if not path.exists():
         log.warning("apps.json mangler – ingen apper kan startes")
@@ -79,15 +92,27 @@ def load_apps() -> dict[str, dict]:
     for app_id, spec in apps.items():
         if app_id.startswith("_"):
             continue  # comments / examples
-        if isinstance(spec, dict) and (isinstance(spec.get("run"), list) or isinstance(spec.get("open"), str)):
+        if isinstance(spec, dict) and (isinstance(spec.get("run"), list) or isinstance(spec.get("open"), str)
+                                       or (isinstance(spec.get("mac_app"), str) and APP_NAME_RE.match(spec["mac_app"]))):
             valid[app_id] = spec
         else:
             log.warning("Ignorerer ugyldig app-oppføring %s", app_id)
     return valid
 
 
+def open_mac_app(name: str) -> None:
+    """open -a <name>: starts (or focuses) an installed app. Argument list, no shell."""
+    r = subprocess.run(["open", "-a", name], capture_output=True, text=True, timeout=15, check=False)
+    if r.returncode != 0:
+        raise RuntimeError(f"fant ikke appen «{name}»")
+
+
 def launch(spec: dict) -> None:
-    if "run" in spec:
+    if "mac_app" in spec:
+        if not IS_MAC:
+            raise RuntimeError("mac_app virker bare på macOS")
+        open_mac_app(spec["mac_app"])
+    elif "run" in spec:
         args = [os.path.expandvars(a) for a in spec["run"]]
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if IS_WINDOWS else 0
         subprocess.Popen(args, shell=False, close_fds=True, creationflags=flags,
@@ -116,6 +141,29 @@ def handle(msg: dict, apps: dict) -> dict:
         except Exception as exc:
             log.exception("Kunne ikke starte %s", app_id)
             return {"ok": False, "message": f"Kunne ikke starte {app_id}: {exc}"}
+    if kind == "open_app":
+        name = str(msg.get("name", "")).strip()
+        if not ALLOW_ANY_APP:
+            return {"ok": False, "message": "Denne maskinen åpner bare apper fra apps.json."}
+        if not APP_NAME_RE.match(name):
+            return {"ok": False, "message": "Ugyldig appnavn."}
+        try:
+            open_mac_app(name)
+            log.info("Åpnet app %s", name)
+            return {"ok": True, "message": f"{name} åpnes på {NAME}."}
+        except Exception as exc:
+            return {"ok": False, "message": f"Kunne ikke åpne {name}: {exc}"}
+    if kind == "open_url":
+        url = str(msg.get("url", "")).strip()
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.netloc or len(url) > 2000 or any(c in url for c in "\r\n "):
+            return {"ok": False, "message": "Bare http/https-adresser kan åpnes."}
+        try:
+            webbrowser.open_new_tab(url)
+            log.info("Åpnet %s", url)
+            return {"ok": True, "message": f"Åpnet {parts.netloc} i nettleseren."}
+        except Exception as exc:
+            return {"ok": False, "message": f"Kunne ikke åpne nettleseren: {exc}"}
     if kind == "shutdown":
         delay = max(30, min(int(msg.get("delay", 60)), 600))
         if not IS_WINDOWS:
@@ -136,6 +184,11 @@ def handle(msg: dict, apps: dict) -> dict:
                 r = subprocess.run(["taskkill", "/IM", name], capture_output=True, check=False)  # polite close, no /F
                 if r.returncode == 0:
                     closed.append(name)
+            elif IS_MAC:  # polite quit (like Cmd+Q); name validated by MAC_APP_RE (no quotes)
+                running = subprocess.run(["pgrep", "-xq", name], check=False).returncode == 0
+                if running:
+                    subprocess.run(["osascript", "-e", f'tell application "{name}" to quit'], capture_output=True, timeout=15, check=False)
+                    closed.append(name)
         log.info("Fokusmodus på – lukket: %s", closed)
         return {"ok": True, "message": f"Fokusmodus på. Lukket {len(closed)} app(er)." if closed else "Fokusmodus på. Ingen distraksjoner var åpne."}
     if kind == "cancel_shutdown":
@@ -152,6 +205,7 @@ async def session(apps: dict) -> None:
             "type": "hello", "token": TOKEN, "device": NAME, "platform": platform.platform(),
             "apps": [{"id": k, "name": v.get("name", k)} for k, v in apps.items()],
             "focus_available": bool(load_focus_list()),
+            "any_app": ALLOW_ANY_APP, "can_open_url": True,
         }))
         log.info("Uplink etablert til %s som '%s' (%d apper)", URL, NAME, len(apps))
         stats_task = asyncio.create_task(send_stats(ws)) if psutil else None

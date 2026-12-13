@@ -11,11 +11,6 @@ HTTP (all require  Authorization: Bearer <JARVIS_APP_TOKEN>  unless noted)
   POST /api/push/subscribe      PushSubscription JSON
   POST /api/push/test
   POST /api/report/run          generate + push the morning report now
-  POST /api/game/task           {"instruction": "..."} -> starts the game agent (one job at a time)
-  GET  /api/game/jobs           recent jobs          GET /api/game/jobs/{id}   one job incl. log + review
-  POST /api/game/jobs/{id}/cancel
-  GET  /api/game/files          file list            GET /api/game/file?path=  one file (text)
-  GET  /api/game/download       the whole game folder as a zip
   POST /api/image               {"prompt", "whatsapp": bool} -> {"url", "sent"}
   POST /api/whatsapp/test
   GET  /api/email/drafts        POST /api/email/drafts/{id}/send   DELETE /api/email/drafts/{id}
@@ -33,7 +28,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -42,7 +37,6 @@ import integrations
 import widgets
 from brain import Jarvis
 from devices import DeviceHub
-from game_agent import GameAgent, WorkspaceError
 import messaging
 from power import SmartPlug
 from store import LogBus, Store
@@ -59,8 +53,6 @@ light = SmartPlug(device_id=config.SHELLY_LIGHT_DEVICE_ID, channel=config.SHELLY
 images = messaging.Images(store, bus)
 mailer = messaging.Mailer(store, bus)
 jarvis = Jarvis(store, bus, hub, plug, light, images=images, mailer=mailer)
-game = GameAgent(bus, tracker=jarvis.track)
-jarvis.game = game
 
 
 # ------------------------------------------------------------------ auth
@@ -133,8 +125,6 @@ async def state():
         "report_time": config.REPORT_TIME,
         "user_name": config.USER_NAME,
         "timezone": str(config.TZ),
-        "game": {"dir": str(config.GAME_DIR), "model": config.GAME_MODEL, "review_model": config.OPENAI_REVIEW_MODEL,
-                 "running": game.running() is not None},
     }
 
 
@@ -180,65 +170,6 @@ async def toggle(t: Toggle):
 async def command(cmd: Command):
     bus.log(f"Kommando: {cmd.text[:120]}")
     return await jarvis.handle(cmd.text.strip())
-
-
-# ------------------------------------------------------------------ game agent
-class GameTask(BaseModel):
-    instruction: str = Field(min_length=3, max_length=8000)
-
-
-@app.post("/api/game/task", dependencies=[Depends(require_app)])
-async def game_task(t: GameTask):
-    if not game.claude:
-        raise HTTPException(503, "Spillagenten krever ANTHROPIC_API_KEY")
-    try:
-        return game.start(t.instruction, source="app")
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    except RuntimeError as exc:
-        raise HTTPException(409, str(exc))
-
-
-@app.get("/api/game/jobs", dependencies=[Depends(require_app)])
-async def game_jobs():
-    return {"jobs": game.list_jobs(), "running": game.running() is not None}
-
-
-@app.get("/api/game/jobs/{job_id}", dependencies=[Depends(require_app)])
-async def game_job(job_id: str):
-    job = game.jobs.get(job_id)
-    if not job:
-        raise HTTPException(404, "Ukjent jobb")
-    return job
-
-
-@app.post("/api/game/jobs/{job_id}/cancel", dependencies=[Depends(require_app)])
-async def game_cancel(job_id: str):
-    if not game.cancel(job_id):
-        raise HTTPException(409, "Jobben kjører ikke")
-    return {"ok": True}
-
-
-@app.get("/api/game/files", dependencies=[Depends(require_app)])
-async def game_files():
-    files = game.ws.files()
-    return {"dir": str(config.GAME_DIR), "files": files, "bytes": sum(f["size"] for f in files)}
-
-
-@app.get("/api/game/file", dependencies=[Depends(require_app)])
-async def game_file(path: str):
-    try:
-        # text/plain + nosniff: the browser never renders or runs game code on the Jarvis origin
-        return PlainTextResponse(game.ws.read(path), headers={"X-Content-Type-Options": "nosniff"})
-    except WorkspaceError as exc:
-        raise HTTPException(400, str(exc))
-
-
-@app.get("/api/game/download", dependencies=[Depends(require_app)])
-async def game_download():
-    data = await asyncio.to_thread(game.ws.zip_bytes)
-    return Response(data, media_type="application/zip",
-                    headers={"Content-Disposition": 'attachment; filename="mitt-3d-spill.zip"', "Cache-Control": "no-store"})
 
 
 @app.post("/api/transcribe", dependencies=[Depends(require_app)])

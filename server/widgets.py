@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from datetime import time as dtime
 
 import httpx
@@ -82,14 +82,31 @@ def _parse_ics(data: bytes, start: datetime, end: datetime) -> list[dict]:
     return out
 
 
+def local_calendar_files() -> list:
+    """Local .ics files from CALENDAR_FILES. Only plain .ics files directly inside the project folder."""
+    root = config.ROOT.parent.resolve()
+    out = []
+    for name in config.CALENDAR_FILES:
+        p = (root / name).resolve()
+        if p.suffix.lower() == ".ics" and p.parent == root and p.is_file():
+            out.append(p)
+    return out
+
+
 async def agenda(days: int = 2) -> dict:
-    if not config.CALENDAR_ICS_URLS:
+    files = local_calendar_files()
+    if not config.CALENDAR_ICS_URLS and not files:
         return {"configured": False, "events": [], "errors": []}
 
     async def fetch():
         start = datetime.combine(datetime.now(config.TZ).date(), dtime.min, config.TZ)
         end = start + timedelta(days=days)
         events, errors = [], []
+        for p in files:
+            try:
+                events += await asyncio.to_thread(_parse_ics, p.read_bytes(), start, end)
+            except Exception as exc:
+                errors.append(f"{p.name}: {type(exc).__name__}")
         async with httpx.AsyncClient(timeout=15, follow_redirects=True) as c:
             for i, url in enumerate(config.CALENDAR_ICS_URLS):
                 try:

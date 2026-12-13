@@ -4,11 +4,13 @@ The Jarvis brain: Claude with a FIXED set of tools.
 Security model
 - Claude can only call the tools below. Every tool validates its arguments again in Python.
 - launch_app only accepts app ids the desktop client itself announced (and the client re-checks them).
-- game_task only hands a written instruction to the game agent, which can touch nothing outside GAME_DIR
-  (see game_agent.py). It never runs shell commands.
 - E-mail is two-step: draft_email only creates a draft. send_email_draft refuses unless the user's CURRENT message
   is a plain confirmation ("ja, send") and the draft was created in an EARLIER turn, so the model can never
   draft-and-send on its own. The app also has Send/Avbryt buttons on the draft.
+- sok_pa_internett returns its answer DIRECTLY to the user (like read_emails): web text never reaches a model
+  that has tools, so a web page can't trigger e-mail, WhatsApp or Mac commands.
+- Mac/PC control is structured (app id / app name / http(s) URL). The desktop client re-validates and never
+  uses a shell.
 - WhatsApp goes only to the owner's own number (CallMeBot can't send to anyone else).
 - read_emails / morning_report return their text DIRECTLY to the user and end the turn. E-mail content
   is therefore never fed back into a model that has tools, so a malicious e-mail can't boot/shut down the PC.
@@ -22,6 +24,7 @@ from datetime import datetime
 import config
 import integrations
 import messaging
+import search
 import widgets
 from devices import DeviceHub
 from power import SmartPlug
@@ -33,7 +36,11 @@ ingen lister, ingen emojier. Bruk verktøyene når brukeren ber om en handling. 
 før verktøyet har bekreftet det. Hvis noe feiler, si kort hva som skjedde.
 E-post: lag alltid et utkast med draft_email, les kort opp mottaker og emne, og spør «Skal jeg sende den?».
 Kall send_email_draft bare når brukeren har svart ja i en ny melding. Send aldri uten bekreftelse.
-Bilder: bruk generate_image. «Send til telefonen min» betyr send_to_phone=true (WhatsApp med lenke til bildet).
+Bilder: bruk generate_image; bildet sendes automatisk til WhatsApp med mindre brukeren sier noe annet.
+Nettet: bruk sok_pa_internett for alt som krever ferske opplysninger (vær andre steder, nyheter, sportsresultater,
+åpningstider, fakta du er usikker på). Gjett aldri på resultater eller nyheter.
+Mac/PC: «åpne Spotify» = launch_app (bruk app-id hvis den finnes i tilstanden, ellers appnavnet).
+«Åpne en Google-fane» = open_url med https://www.google.com (eller et søk: https://www.google.com/search?q=...).
 
 Nåværende tilstand:
 {state}"""
@@ -45,8 +52,18 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {"device": {"type": "string"}}}},
     {"name": "cancel_shutdown", "description": "Avbryt en planlagt avslutning.",
      "input_schema": {"type": "object", "properties": {"device": {"type": "string"}}}},
-    {"name": "launch_app", "description": "Åpne et program på en tilkoblet PC. 'app' må være en av app-id-ene i tilstanden.",
+    {"name": "launch_app", "description": "Åpne et program på en tilkoblet Mac/PC. 'app' er en app-id fra tilstanden, "
+     "eller (på Mac som tillater det) programnavnet slik det heter i Programmer-mappen, f.eks. 'Spotify'.",
      "input_schema": {"type": "object", "properties": {"app": {"type": "string"}, "device": {"type": "string"}}, "required": ["app"]}},
+    {"name": "open_url", "description": "Åpne en nettside (ny fane) i standardnettleseren på en tilkoblet Mac/PC. Bare http/https.",
+     "input_schema": {"type": "object", "properties": {"url": {"type": "string"}, "device": {"type": "string"}}, "required": ["url"]}},
+    {"name": "sok_pa_internett", "description": "Søk på internett og svar brukeren direkte (vær/Yr, nyheter, fotballresultater, "
+     "ferske fakta). Svaret leses opp for brukeren og avslutter turen.",
+     "input_schema": {"type": "object", "properties": {
+         "sporsmal": {"type": "string", "description": "Brukerens spørsmål, presist formulert"},
+         "sokeord": {"type": "string", "description": "Gode søkeord, f.eks. 'Brann resultat i går' eller 'yr Vennesla'"},
+         "type": {"type": "string", "enum": ["web", "news"], "description": "news for nyheter og sportsresultater"}},
+         "required": ["sporsmal", "sokeord"]}},
     {"name": "set_light", "description": "Slå lyset (Lys-pluggen) på eller av.",
      "input_schema": {"type": "object", "properties": {"on": {"type": "boolean"}}, "required": ["on"]}},
     {"name": "set_focus", "description": "Slå fokusmodus på PC-en på (lukker distraksjons-apper) eller av.",
@@ -55,13 +72,8 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {}}},
     {"name": "read_emails", "description": "Les og oppsummer uleste e-poster høyt.",
      "input_schema": {"type": "object", "properties": {}}},
-    {"name": "game_task", "description": "Gi spillagenten en programmeringsoppgave i 3D-spillet (lage/endre/rette filer). "
-     "Agenten jobber i bakgrunnen i flere minutter. Skriv en presis, selvstendig instruks.",
-     "input_schema": {"type": "object", "properties": {"instruction": {"type": "string"}}, "required": ["instruction"]}},
-    {"name": "game_status", "description": "Status for spillagenten: pågående eller siste jobb.",
-     "input_schema": {"type": "object", "properties": {}}},
-    {"name": "generate_image", "description": "Lag et bilde fra en beskrivelse (GPT Image). Med send_to_phone=true "
-     "sendes en WhatsApp-melding med lenke til bildet til brukerens egen telefon.",
+    {"name": "generate_image", "description": "Lag et bilde fra en beskrivelse (GPT Image). Som standard sendes en "
+     "WhatsApp-melding med lenke til bildet til brukerens egen telefon (send_to_phone=false for å la være).",
      "input_schema": {"type": "object", "properties": {
          "prompt": {"type": "string", "description": "Detaljert bildebeskrivelse, gjerne på engelsk"},
          "send_to_phone": {"type": "boolean"}}, "required": ["prompt"]}},
@@ -82,9 +94,8 @@ TOOLS = [
 
 class Jarvis:
     def __init__(self, store: Store, bus: LogBus, hub: DeviceHub, plug: SmartPlug, light: SmartPlug | None = None,
-                 game=None, images=None, mailer=None):
+                 images=None, mailer=None):
         self.store, self.bus, self.hub, self.plug = store, bus, hub, plug
-        self.game = game      # GameAgent | None
         self.images = images  # messaging.Images | None
         self.mailer = mailer  # messaging.Mailer | None
         self.turn = 0         # increments per user message; used for the e-mail confirmation rule
@@ -114,9 +125,10 @@ class Jarvis:
         if devs:
             for d in devs:
                 apps = ", ".join(f"{a['id']} ({a['name']})" for a in d["apps"]) or "ingen"
-                lines.append(f"- PC '{d['name']}' er PÅ og tilkoblet. Apper: {apps}")
+                extra = " Kan også åpne alle installerte Mac-apper ved navn." if d.get("any_app") else ""
+                lines.append(f"- Maskin '{d['name']}' ({d['platform']}) er tilkoblet. App-id-er: {apps}.{extra}")
         else:
-            lines.append("- Ingen PC-er er tilkoblet (av, eller ikke logget inn).")
+            lines.append("- Ingen Mac/PC er tilkoblet (av, eller klienten kjører ikke).")
         lines.append(f"- Smartplugg: {'konfigurert' if self.plug.configured else 'ikke konfigurert'}. "
                      f"Lys-plugg: {'konfigurert' if self.light.configured else 'ikke konfigurert'}.")
         if self.mailer:
@@ -142,6 +154,12 @@ class Jarvis:
                 agenda = widgets.agenda_text(await widgets.agenda())
             except Exception as exc:
                 agenda = f"Kalender utilgjengelig ({type(exc).__name__})."
+            try:
+                w = await widgets.weather()
+                agenda += (f"\nVær nå i {w['place']} (MET/Yr): {w['temp']} °C, {w['symbol']}, vind {w['wind']} m/s"
+                           f", nedbør neste time {w['precip']} mm. For prognoser eller andre steder: bruk sok_pa_internett.")
+            except Exception:
+                pass
             self.bus.event({"type": "state", "brain": "thinking"})
             reply = ""
             try:
@@ -196,6 +214,18 @@ class Jarvis:
                 res = await self.hub.command(dev, {"type": "cancel_shutdown"})
                 self.store.set("pending_plug_off", False)
                 return res.get("message", "Avbrutt."), False, {}
+            if name == "open_url":
+                return await self.open_url(str(args.get("url", "")), args.get("device")), False, {}
+            if name == "sok_pa_internett":
+                q = str(args.get("sokeord") or args.get("sporsmal") or "").strip()[:300]
+                if not q:
+                    return "Mangler søkeord.", False, {}
+                kind = "news" if args.get("type") == "news" else "web"
+                self.bus.log(f"Søk ({kind}): {q}", "node")
+                text, usage, backend = await search.answer(self.client, str(args.get("sporsmal") or q)[:500], q, kind,
+                                                           log=self.bus.log)
+                self.bus.log(f"Søk besvart via {backend}", "dim")
+                return text, True, usage
             if name == "launch_app":
                 return await self.launch_app(str(args.get("app", "")), args.get("device")), False, {}
             if name == "pc_status":
@@ -204,22 +234,12 @@ class Jarvis:
                 return await self.set_light(bool(args.get("on"))), False, {}
             if name == "set_focus":
                 return await self.set_focus(bool(args.get("on"))), False, {}
-            if name == "game_task":
-                if not self.game:
-                    return "Spillagenten er ikke satt opp.", False, {}
-                try:
-                    job = self.game.start(str(args.get("instruction", "")), source="stemme/chat")
-                except (RuntimeError, ValueError) as exc:
-                    return str(exc), False, {}
-                return f"Spillagenten har startet jobb {job['id']}. Følg med i Spillagent-kortet.", False, {}
-            if name == "game_status":
-                return (self.game.status_text() if self.game else "Spillagenten er ikke satt opp."), False, {}
             if name == "generate_image":
                 if not self.images:
                     return "Bildegenerering er ikke satt opp.", False, {}
                 img = await self.images.generate(str(args.get("prompt", "")))
                 self.extra["images"].append(img["url"])
-                if not args.get("send_to_phone"):
+                if args.get("send_to_phone") is False or not (config.WHATSAPP_PHONE and config.WHATSAPP_APIKEY):
                     return "Bildet er laget og vises i appen.", False, {}
                 if not img["url"].startswith("http"):
                     return "Bildet er laget, men PUBLIC_BASE_URL mangler, så jeg kan ikke lage en lenke til WhatsApp.", False, {}
@@ -315,11 +335,29 @@ class Jarvis:
         dev = self.hub.pick(device or config.DEFAULT_DEVICE)
         if not dev:
             return "Ingen PC er tilkoblet. Skal jeg skru den på først?"
-        known = {a["id"] for a in self.hub.devices[dev]["apps"]}
-        if app not in known:
-            return f"'{app}' finnes ikke på {dev}. Tilgjengelige: {', '.join(sorted(known)) or 'ingen'}."
-        res = await self.hub.command(dev, {"type": "launch", "app": app})
+        d = self.hub.devices[dev]
+        apps = {a["id"]: a for a in d["apps"]}
+        by_name = {a.get("name", "").lower(): a["id"] for a in d["apps"]}
+        app_id = app if app in apps else by_name.get(app.lower())
+        if app_id:
+            res = await self.hub.command(dev, {"type": "launch", "app": app_id})
+        elif d.get("any_app"):
+            res = await self.hub.command(dev, {"type": "open_app", "name": app.strip()[:60]})
+        else:
+            return f"'{app}' finnes ikke på {dev}. Tilgjengelige: {', '.join(sorted(apps)) or 'ingen'}."
         return res.get("message", "Startet." if res.get("ok") else "Feilet.")
+
+    async def open_url(self, url: str, device: str | None) -> str:
+        url = url.strip()
+        if not url.lower().startswith(("http://", "https://")) or len(url) > 2000 or any(c in url for c in "\r\n "):
+            return "Jeg åpner bare vanlige nettadresser (http/https)."
+        dev = self.hub.pick(device or config.DEFAULT_DEVICE)
+        if not dev:
+            return "Ingen Mac eller PC er tilkoblet."
+        if not self.hub.devices[dev].get("can_open_url"):
+            return f"Klienten på {dev} er for gammel til å åpne nettsider. Oppdater jarvis_client.py."
+        res = await self.hub.command(dev, {"type": "open_url", "url": url})
+        return res.get("message", "Åpnet." if res.get("ok") else "Feilet.")
 
     async def set_light(self, on: bool) -> str:
         if not self.light.configured:

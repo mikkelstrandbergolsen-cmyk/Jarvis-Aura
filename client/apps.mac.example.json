@@ -1,0 +1,10 @@
+{
+  "_info": "Mac: kopier til apps.json. Med JARVIS_ALLOW_ANY_APP=true (standard på Mac) kan Jarvis åpne alle installerte apper ved navn, så denne fila er bare for kallenavn og fokusmodus. 'mac_app' = navnet slik det står i Programmer-mappen.",
+  "spotify": { "name": "Spotify", "mac_app": "Spotify" },
+  "chrome": { "name": "Google Chrome", "mac_app": "Google Chrome" },
+  "safari": { "name": "Safari", "mac_app": "Safari" },
+  "vscode": { "name": "VS Code", "mac_app": "Visual Studio Code" },
+  "musikk": { "name": "Musikk", "mac_app": "Music" },
+  "_focus_info": "Fokusmodus avslutter disse appene høflig (som Cmd+Q). Bruk appnavnet, ikke .exe.",
+  "_focus_close": ["Discord", "Steam", "Messages"]
+}

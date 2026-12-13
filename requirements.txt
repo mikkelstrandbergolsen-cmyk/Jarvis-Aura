@@ -2,10 +2,11 @@ fastapi>=0.115
 uvicorn[standard]>=0.30
 httpx>=0.27
 python-dotenv>=1.0
-# 2.20+ has the beta 'fallbacks' parameter the game agent uses
 anthropic>=2.20,<3
-# Responses API (game reviewer) + Whisper fallback
+# GPT Image + Whisper fallback
 openai>=1.66
+# free internet search (metasearch, no API key)
+ddgs>=9.16,<10
 pywebpush>=2.0
 tzdata>=2024.1
 icalendar>=6.0

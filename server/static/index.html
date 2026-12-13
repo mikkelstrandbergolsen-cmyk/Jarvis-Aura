@@ -29,7 +29,6 @@
       <symbol id="i-focus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></g></symbol>
       <symbol id="i-gear" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></g></symbol>
       <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.5v13l11-6.5-11-6.5Z"/></symbol>
-      <symbol id="i-cube" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 2.8 20 7.3v9.4L12 21.2 4 16.7V7.3Z"/><path d="M4 7.3 12 12l8-4.7M12 12v9.2"/></g></symbol>
       <symbol id="i-x" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></symbol>
       <!-- weather -->
       <symbol id="w-clear" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="16" cy="16" r="6"/><path d="M16 3v3m0 20v3M3 16h3m20 0h3M6.8 6.8l2.1 2.1m14.2 14.2 2.1 2.1M6.8 25.2l2.1-2.1M23.1 8.9l2.1-2.1"/></g></symbol>
@@ -76,14 +75,6 @@
         <ul id="cal-list"><li class="muted">Laster …</li></ul>
       </article>
 
-      <article class="glass card col" id="w-sys">
-        <div class="card-head"><span id="sys-name">PC</span><span class="muted end" id="sys-state">frakoblet</span></div>
-        <div class="metrics">
-          <div class="metric"><label>CPU</label><b id="cpu">–</b><svg class="spark-line" viewBox="0 0 100 30" preserveAspectRatio="none"><path id="cpu-line"/></svg></div>
-          <div class="metric"><label>RAM</label><b id="ram">–</b><svg class="spark-line" viewBox="0 0 100 30" preserveAspectRatio="none"><path id="ram-line"/></svg></div>
-        </div>
-      </article>
-
       <div class="row2">
         <label class="glass card toggle" id="t-lys">
           <svg class="ic"><use href="#i-bulb"/></svg><span>Lys</span>
@@ -94,22 +85,6 @@
           <input type="checkbox" data-toggle="fokus" disabled /><i class="switch"></i>
         </label>
       </div>
-
-      <article class="glass card col" id="w-game" data-state="idle">
-        <div class="card-head"><svg class="ic"><use href="#i-cube"/></svg><span>Spillagent</span><span class="muted small end" id="game-state">ledig</span></div>
-        <p id="game-summary" class="game-summary">Laster …</p>
-        <ul id="game-changed"></ul>
-        <details id="game-review" hidden><summary>Code review</summary><pre id="game-review-text"></pre></details>
-        <form id="game-form" autocomplete="off">
-          <textarea id="game-text" rows="2" maxlength="8000" placeholder="F.eks. «Legg til en kube som hopper med mellomrom»" aria-label="Oppgave til spillagenten"></textarea>
-          <div class="game-actions">
-            <button class="pill" type="submit" id="game-start">Start</button>
-            <button class="pill danger" type="button" id="game-cancel" hidden>Avbryt</button>
-            <button class="pill" type="button" id="game-zip">Last ned</button>
-            <span class="muted small end" id="game-files"></span>
-          </div>
-        </form>
-      </article>
 
       <article class="glass card col" id="w-report" hidden>
         <div class="card-head"><svg class="ic"><use href="#i-spark"/></svg><span>Morgenrapport</span>
@@ -130,7 +105,7 @@
     <div class="glass sheet">
       <div class="card-head"><span>Innstillinger</span><button id="close-settings" class="icon-btn end" aria-label="Lukk"><svg><use href="#i-x"/></svg></button></div>
       <div class="setting"><span>Stemme (nettleser, gratis)</span><label class="toggle inline"><input type="checkbox" id="voice" /><i class="switch"></i></label></div>
-      <div class="setting"><span>Stemmevalg</span><select id="voice-pick" class="select" aria-label="Stemme"></select></div>
+      <div class="setting"><span>Stemmevalg<br><small id="voice-info" class="muted small"></small></span><select id="voice-pick" class="select" aria-label="Stemme"></select></div>
       <div class="setting"><span>Tempo</span>
         <select id="voice-rate" class="select short" aria-label="Taletempo">
           <option value="0.85">Rolig</option><option value="1">Normal</option><option value="1.15">Rask</option>

@@ -154,7 +154,7 @@ async function loadCalendar() {
   const list = $('#cal-list');
   try {
     const c = await api('/api/calendar');
-    if (!c.configured) { list.innerHTML = '<li class="muted">Kalender ikke koblet til (CALENDAR_ICS_URLS).</li>'; return; }
+    if (!c.configured) { list.innerHTML = '<li class="muted">Ingen kalender funnet (legg «Diverse ting som skjer.ics» i prosjektmappen eller sett CALENDAR_ICS_URLS).</li>'; return; }
     const today = dayKey(new Date().toISOString());
     const now = Date.now();
     const items = c.events.filter((e) => e.all_day || new Date(e.start).getTime() > now - 3600e3).slice(0, 6);
@@ -172,27 +172,7 @@ async function loadCalendar() {
   } catch (e) { list.innerHTML = `<li class="muted">${esc(e.message)}</li>`; }
 }
 
-const hist = { cpu: [], ram: [] };
-function sparkPath(arr) {
-  if (arr.length < 2) return '';
-  return arr.map((v, i) => `${i ? 'L' : 'M'}${(i / (arr.length - 1)) * 100},${30 - (v / 100) * 28 - 1}`).join(' ');
-}
-function onStats(ev) {
-  for (const k of ['cpu', 'ram']) {
-    if (typeof ev[k] !== 'number') continue;
-    hist[k].push(ev[k]); if (hist[k].length > 40) hist[k].shift();
-    $(`#${k}`).textContent = `${Math.round(ev[k])}%`;
-    $(`#${k}-line`).setAttribute('d', sparkPath(hist[k]));
-  }
-}
-function renderDevices() {
-  const d = state.devices[0];
-  $('#w-sys').dataset.online = Boolean(d);
-  $('#sys-name').textContent = d ? d.name.toUpperCase() : 'PC';
-  $('#sys-state').textContent = d ? 'tilkoblet' : 'av / frakoblet';
-  if (d?.stats) onStats(d.stats);
-  if (!d) { $('#cpu').textContent = '–'; $('#ram').textContent = '–'; }
-}
+function renderDevices() { /* PC widget removed: device list is only used by the brain */ }
 
 async function loadToggles() {
   try {
@@ -244,10 +224,8 @@ function connectLive() {
     if (ev.type === 'log') log(ev.msg, ev.level, ev.ts);
     else if (ev.type === 'metrics') { $('#tps').textContent = `${ev.tps.toFixed(1)} tok/s`; setTotals(ev.totals); }
     else if (ev.type === 'devices') { state.devices = ev.devices; renderDevices(); loadTogglesSoon(); }
-    else if (ev.type === 'stats') { if (!state.devices[0] || state.devices[0].name === ev.device) onStats(ev); }
     else if (ev.type === 'toggles') loadTogglesSoon();
     else if (ev.type === 'report') showReport({ date: ev.date, text: ev.text });
-    else if (ev.type === 'game') { if (!gameJob || ev.job.id === gameJob.id || ev.job.created >= gameJob.created) renderGame(ev.job); }
     else if (ev.type === 'state' && ev.brain && aura.mode !== 'speaking' && aura.mode !== 'listening') setMode(ev.brain === 'thinking' ? 'thinking' : 'idle');
   };
   ws.onclose = (e) => {
@@ -267,19 +245,35 @@ const synth = 'speechSynthesis' in window ? window.speechSynthesis : null;
 const voicePick = $('#voice-pick');
 let voices = [], speakId = 0, voiceUnlocked = false;
 
+// Browsers can only use voices installed on the device. We pick a MALE Norwegian voice when one exists:
+//   macOS/iOS: "Henrik" (download: Settings > Accessibility > Spoken Content > Voices > Norwegian)
+//   Windows/Edge: "Microsoft Jon" / "Finn" (Online)      Android/Chrome: Norwegian voices vary by device
+// Fallback: any Norwegian voice, then Danish/Swedish, then default. pitch < 1 makes it a bit deeper.
+const MALE_NO = /\b(henrik|jon|finn|magnus|male|mann|man)\b/i;
+const FEMALE = /\b(nora|pernille|iselin|kari|female|kvinne|woman|ingrid|hedda)\b/i;
+const VOICE_KEY = 'jarvis.voiceName.v2'; // new key: an old saved female voice is ignored
+function voiceScore(v) {
+  const no = /^(nb|no|nn)\b/i.test(v.lang), nordic = /^(da|sv)\b/i.test(v.lang);
+  let score = no ? 100 : nordic ? 40 : /^en\b/i.test(v.lang) ? 10 : 0;
+  if (MALE_NO.test(v.name)) score += 50;
+  if (FEMALE.test(v.name)) score -= 30;
+  if (v.localService) score += 3; // on-device voices start faster
+  return score;
+}
+function bestVoice() { return [...voices].sort((a, b) => voiceScore(b) - voiceScore(a))[0] || null; }
 function loadVoices() {
   if (!synth) { voicePick.innerHTML = '<option>Ikke støttet i denne nettleseren</option>'; voicePick.disabled = true; return; }
   voices = synth.getVoices();
-  const rank = (v) => (/^(nb|no|nn)\b/i.test(v.lang) ? 0 : /^(da|sv)\b/i.test(v.lang) ? 1 : /^en\b/i.test(v.lang) ? 2 : 3);
-  const list = [...voices].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-  voicePick.innerHTML = list.length
-    ? list.map((v) => `<option value="${esc(v.name)}">${esc(v.name)} · ${esc(v.lang)}${v.localService ? '' : ' (nett)'}</option>`).join('')
-    : '<option value="">Standardstemme</option>';
-  const saved = store.get('jarvis.voiceName');
-  voicePick.value = saved && list.some((v) => v.name === saved) ? saved : (list[0]?.name || '');
+  const list = [...voices].sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
+  const best = list[0];
+  voicePick.innerHTML = '<option value="">Automatisk (mannlig norsk)</option>' + list.map((v) =>
+    `<option value="${esc(v.name)}">${esc(v.name)} · ${esc(v.lang)}${v.localService ? '' : ' (nett)'}</option>`).join('');
+  const saved = store.get(VOICE_KEY);
+  voicePick.value = saved && list.some((v) => v.name === saved) ? saved : '';
+  $('#voice-info').textContent = best ? `Automatisk = ${best.name}${MALE_NO.test(best.name) ? '' : ' (ingen mannlig norsk stemme funnet på enheten)'}` : '';
 }
 if (synth) { loadVoices(); synth.addEventListener?.('voiceschanged', loadVoices); }
-voicePick.addEventListener('change', () => { store.set('jarvis.voiceName', voicePick.value); say('Hei, jeg er Jarvis.', true); });
+voicePick.addEventListener('change', () => { store.set(VOICE_KEY, voicePick.value); say('God dag. Jeg er Jarvis.', true); });
 $('#voice-rate').value = store.get('jarvis.rate', '1');
 $('#voice-rate').addEventListener('change', (e) => store.set('jarvis.rate', e.target.value));
 
@@ -313,13 +307,14 @@ function say(text, force = false) {
   stopSpeaking();
   const id = ++speakId, parts = sentences(speakable(text));
   if (!parts.length) return setMode('idle');
-  const voice = voices.find((v) => v.name === voicePick.value);
+  const voice = voices.find((v) => v.name === voicePick.value) || bestVoice();
   const rate = Math.min(1.6, Math.max(0.6, Number(store.get('jarvis.rate', '1')) || 1));
   const done = () => { if (id === speakId) setMode('idle'); };
   parts.forEach((p, i) => {
     const u = new SpeechSynthesisUtterance(p);
     if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'nb-NO';
     u.rate = rate;
+    u.pitch = 0.85; // a little deeper (ignored by some voices)
     u.onstart = () => { if (id === speakId) setMode('speaking'); };
     u.onboundary = () => { if (id === speakId) aura.pulse = 1; }; // word boundary -> aura "syllable" kick
     u.onend = () => { if (i === parts.length - 1) done(); };
@@ -377,7 +372,6 @@ async function send(text) {
     pending.innerHTML = aiHTML(esc(r.reply), r.actions?.length ? `<span class="acts">${esc(r.actions.join(' · '))}</span>` : '');
     say(r.reply); // sets 'speaking' on start, 'idle' when done (or immediately when voice is off)
     if (r.actions?.some((a) => ['set_light', 'set_focus'].includes(a))) loadToggles();
-    if (r.actions?.some((a) => a.startsWith('game_'))) loadGame();
     for (const url of r.images || []) showImage(url);
     for (const d of r.drafts || []) showDraft(d);
   } catch (e) {
@@ -501,65 +495,6 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { recog?.abort(); if (rec?.state === 'recording') rec.stop(); stopSpeaking(); closeSettings(); }
 });
 
-// ================================================================= game agent widget
-const GAME_STATE = { queued: 'i kø', running: 'jobber', done: 'ferdig', failed: 'feilet', cancelled: 'avbrutt',
-  stopped: 'stoppet (budsjett)', interrupted: 'avbrutt (omstart)' };
-let gameJob = null;
-function renderGame(job) {
-  const prev = gameJob;
-  gameJob = job;
-  const active = job && ['queued', 'running'].includes(job.status);
-  $('#w-game').dataset.state = job?.status || 'idle';
-  $('#game-state').textContent = !job ? 'ledig'
-    : active ? `runde ${job.round || 1} · ${job.tool_calls} steg`
-    : (GAME_STATE[job.status] || job.status) + (job.status === 'done' && job.open_issues ? ' (med åpne funn)' : '');
-  $('#game-summary').textContent = job ? (job.summary || `«${job.instruction}»`) : 'Ingen jobber ennå. Beskriv hva du vil ha i spillet.';
-  $('#game-changed').innerHTML = (job?.changed || []).slice(0, 8).map((p) => `<li>${esc(p)}</li>`).join('');
-  $('#game-cancel').hidden = !active;
-  $('#game-start').disabled = Boolean(active);
-  const rv = job?.review;
-  $('#game-review').hidden = !rv;
-  if (rv) $('#game-review-text').textContent = rv;
-  // Announce when a job we watched finishes (but never talk over the user)
-  if (prev && job && prev.id === job.id && ['queued', 'running'].includes(prev.status) && !active) {
-    loadGameFiles();
-    if (aura.mode === 'idle' && document.visibilityState === 'visible') {
-      const first = (job.summary || '').split(/(?<=[.!?])\s/)[0];
-      say(`Spillagenten er ${GAME_STATE[job.status] || job.status}. ${first}`);
-    }
-  }
-}
-async function loadGameFiles() {
-  try { const f = await api('/api/game/files'); $('#game-files').textContent = `${f.files.length} filer · ${(f.bytes / 1024).toFixed(0)} KB`; }
-  catch { /* ignore */ }
-}
-async function loadGame() {
-  try { const j = await api('/api/game/jobs'); renderGame(j.jobs[0] || null); } catch (e) { $('#game-summary').textContent = e.message; }
-  loadGameFiles();
-}
-$('#game-form').addEventListener('submit', async (e) => {
-  e.preventDefault(); unlockVoice();
-  const text = $('#game-text').value.trim();
-  if (text.length < 3) return;
-  $('#game-start').disabled = true;
-  try { renderGame(await postJSON('/api/game/task', { instruction: text })); $('#game-text').value = ''; }
-  catch (err) { log(err.message, 'error'); $('#game-start').disabled = false; }
-});
-$('#game-cancel').addEventListener('click', async () => {
-  if (!gameJob) return;
-  try { await postJSON(`/api/game/jobs/${encodeURIComponent(gameJob.id)}/cancel`, {}); } catch (e) { log(e.message, 'error'); }
-});
-$('#game-zip').addEventListener('click', async () => {
-  try {
-    const res = await fetch('/api/game/download', { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) throw new Error(`Nedlasting feilet (HTTP ${res.status})`);
-    const url = URL.createObjectURL(await res.blob());
-    const a = Object.assign(document.createElement('a'), { href: url, download: 'mitt-3d-spill.zip' });
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-  } catch (e) { log(e.message, 'error'); }
-});
-
 // ================================================================= settings drawer & push
 const openSettings = () => { $('#drawer').hidden = false; $('#log').scrollTop = $('#log').scrollHeight; };
 const closeSettings = () => { $('#drawer').hidden = true; };
@@ -608,7 +543,7 @@ async function refresh() {
   $('#mic').disabled = !canHear;
   $('#mic').title = canHear ? 'Snakk med Jarvis' : 'Nettleseren mangler talegjenkjenning';
   $('#features').textContent = Object.entries(state.features).filter(([, v]) => v).map(([k]) => k).join(' · ') || 'ingen';
-  loadWeather(); loadCalendar(); loadToggles(); loadGame();
+  loadWeather(); loadCalendar(); loadToggles();
   if (state.features.email_send && !$('#chat .draft')) loadDrafts();
 }
 setInterval(() => token && loadWeather(), 10 * 60e3);

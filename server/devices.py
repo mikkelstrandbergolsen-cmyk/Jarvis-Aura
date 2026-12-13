@@ -1,9 +1,11 @@
 """
 Registry of connected desktop clients (jarvis_client.py) and request/response over WebSocket.
 
-The server only ever sends structured commands ({"type": "launch", "app": "discord"}).
-The client looks the app id up in ITS OWN local allowlist, so even a compromised server
-cannot make the PC run an arbitrary program.
+The server only ever sends structured commands, never command lines:
+  {"type": "launch", "app": "discord"}       app id from the client's own apps.json
+  {"type": "open_app", "name": "Spotify"}    macOS only, if the client allows it: `open -a Spotify` (no shell)
+  {"type": "open_url", "url": "https://…"}   http/https only, opened in the default browser
+The client validates everything again on its side.
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ from fastapi import WebSocket
 
 from store import LogBus
 
-ALLOWED_COMMANDS = {"launch", "shutdown", "cancel_shutdown", "ping", "focus"}
+ALLOWED_COMMANDS = {"launch", "shutdown", "cancel_shutdown", "ping", "focus", "open_app", "open_url"}
 
 
 class DeviceHub:
@@ -31,6 +33,7 @@ class DeviceHub:
     def snapshot(self) -> list[dict]:
         return [{"name": n, "platform": d["platform"], "since": d["since"], "stats": d.get("stats"),
                  "focus": d.get("focus", False), "focus_available": d.get("focus_available", False),
+                 "any_app": d.get("any_app", False), "can_open_url": d.get("can_open_url", False),
                  "apps": [{"id": a["id"], "name": a.get("name", a["id"])} for a in d["apps"]]}
                 for n, d in self.devices.items()]
 
@@ -52,7 +55,8 @@ class DeviceHub:
             except Exception:
                 pass
         self.devices[name] = {"ws": ws, "apps": apps, "platform": str(hello.get("platform", "?"))[:40], "since": time.time(),
-                              "focus_available": bool(hello.get("focus_available")), "focus": False, "stats": None}
+                              "focus_available": bool(hello.get("focus_available")), "focus": False, "stats": None,
+                              "any_app": bool(hello.get("any_app")), "can_open_url": bool(hello.get("can_open_url"))}
         self.disconnect_event(name).clear()
         self.bus.log(f"Uplink: {name} koblet til ({len(apps)} apper)", "ok")
         self.bus.event({"type": "devices", "devices": self.snapshot()})

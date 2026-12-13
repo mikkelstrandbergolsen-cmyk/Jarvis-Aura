@@ -34,17 +34,6 @@ STT_MODEL = env("STT_MODEL", "whisper-1")
 # --- voice ---------------------------------------------------------------------------
 # Speech output is done in the browser (Web Speech API, free). No server-side TTS key needed.
 
-# --- game agent (writes ONLY inside GAME_DIR) --------------------------------------------
-GAME_DIR = Path(env("GAME_DIR", str(DATA_DIR / "mitt-3d-spill")))
-GAME_MODEL = env("GAME_MODEL", "claude-opus-5-5")
-GAME_EFFORT = env("GAME_EFFORT", "high")  # low | medium | high | xhigh | max
-OPENAI_REVIEW_MODEL = env("OPENAI_REVIEW_MODEL", "gpt-6.2-sol")
-GAME_MAX_ROUNDS = max(1, int(env("GAME_MAX_ROUNDS", "3") or 3))          # write -> check -> review -> fix
-GAME_MAX_TOOL_CALLS = max(5, int(env("GAME_MAX_TOOL_CALLS", "80") or 80))
-GAME_MAX_TOKENS = max(20_000, int(env("GAME_MAX_TOKENS", "1500000") or 1500000))  # per job, input+output
-GAME_MAX_FILE_BYTES = int(float(env("GAME_MAX_FILE_KB", "512") or 512) * 1024)
-GAME_MAX_TOTAL_BYTES = int(float(env("GAME_MAX_TOTAL_MB", "2000") or 2000) * 1024 * 1024)
-
 # --- AthleteData (MCP) ---------------------------------------------------------
 ATHLETEDATA_API_KEY = env("ATHLETEDATA_API_KEY")
 ATHLETEDATA_MCP_URL = env("ATHLETEDATA_MCP_URL", "https://mcp.athletedata.health/mcp")
@@ -72,6 +61,10 @@ _imap_default = ("imap." + SMTP_SERVER.split(".", 1)[1]) if SMTP_SERVER.startswi
 IMAP_HOST = env("IMAP_HOST", _imap_default) or _imap_default
 IMAP_USER = env("IMAP_USER") or EMAIL_ADDRESS
 IMAP_PASSWORD = env("IMAP_PASSWORD") or EMAIL_PASSWORD
+
+# --- internet search (tool: sok_pa_internett) --------------------------------------------
+SEARCH_REGION = env("SEARCH_REGION", "no-no")
+SEARCH_FALLBACK = env("SEARCH_FALLBACK", "on").lower() not in ("off", "0", "false", "nei")  # Claude web search if free search fails
 
 # --- images + WhatsApp -------------------------------------------------------------------
 # DALL·E 3 was shut down in the API on 2026-05-12; GPT Image is its replacement.
@@ -102,6 +95,9 @@ WEATHER_LAT = float(env("WEATHER_LAT", "58.2687") or 58.2687)
 WEATHER_LON = float(env("WEATHER_LON", "7.9716") or 7.9716)
 # api.met.no requires an identifying User-Agent with contact info
 MET_USER_AGENT = env("MET_USER_AGENT", "jarvis-cloud/1.0 (personal assistant; contact: admin@example.com)")
+# Local .ics files in the project folder (next to render.yaml), comma-separated. They are deployed with the code,
+# so the GitHub repo MUST be private. Updating them means: replace the file, git push.
+CALENDAR_FILES = [f.strip() for f in env("CALENDAR_FILES", "Diverse ting som skjer.ics").split(",") if f.strip()]
 # Comma-separated .ics / webcal:// URLs (iCloud: share calendar -> "Public Calendar" link, Timegrip export, etc.)
 CALENDAR_ICS_URLS = [u.strip() for u in env("CALENDAR_ICS_URLS").split(",") if u.strip()]
 # Optional second Shelly plug for the "Lys" toggle
@@ -118,18 +114,13 @@ def check() -> list[str]:
         problems.append("JARVIS_DEVICE_TOKEN mangler eller er for kort")
     if APP_TOKEN and APP_TOKEN == DEVICE_TOKEN:
         problems.append("JARVIS_APP_TOKEN og JARVIS_DEVICE_TOKEN må være forskjellige")
-    try:
-        GAME_DIR.resolve().relative_to(DATA_DIR.resolve())
-    except ValueError:
-        problems.append(f"GAME_DIR ({GAME_DIR}) må ligge inne i DATA_DIR ({DATA_DIR}), ellers lagres den ikke på disken")
     return problems
 
 
 def features() -> dict:
     return {
         "brain": bool(ANTHROPIC_API_KEY),
-        "game": bool(ANTHROPIC_API_KEY),
-        "review": bool(OPENAI_API_KEY),
+        "search": bool(ANTHROPIC_API_KEY),
         "stt": bool(OPENAI_API_KEY),
         "athletedata": bool(ATHLETEDATA_API_KEY and ANTHROPIC_API_KEY),
         "push": bool(VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY),
@@ -138,6 +129,6 @@ def features() -> dict:
         "image": bool(OPENAI_API_KEY),
         "whatsapp": bool(WHATSAPP_PHONE and WHATSAPP_APIKEY),
         "plug": bool(SHELLY_SERVER and SHELLY_AUTH_KEY and SHELLY_DEVICE_ID),
-        "calendar": bool(CALENDAR_ICS_URLS),
+        "calendar": bool(CALENDAR_ICS_URLS) or any((ROOT.parent / f).is_file() for f in CALENDAR_FILES),
         "light": bool(SHELLY_SERVER and SHELLY_AUTH_KEY and SHELLY_LIGHT_DEVICE_ID),
     }
